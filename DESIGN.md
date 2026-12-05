@@ -202,7 +202,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 | 远期 | 创建 `TX_lock`、改期重立的新 `TX_lock` | `max(500, ceil(尺寸 × 当前费率 / 1000))` | 现在签、到期才播 |
 
 - **纯估算单一来源**：`src/shared/fee-rate.ts` 的 `estimateTxFeeSats(rate, { inputs, outputs })` 按 `bytes = inputs*148 + outputs*34 + 10`、`fee = ceil(bytes*rate/1000)` 计算（照 sweep 实现）；`FALLBACK_RATE_SATS_PER_KB = 1.0011`、`LONG_HORIZAN_FLOOR_SATS = 500` 也在同一模块。无 fetch、无 DOM，线上与离线共用，禁止写第二份。
-- **费率来源与回退**：在线打开流程时 `src/client/api.ts` 的 `fetchFeeRateSatsPerKb(network)` 取一次 BananaBlocks `/mempool/stats`——base 复用只读 provider 回退链里的同一个（`bananaBlocksBase(network)`，按网络推导，不在逻辑里硬编码 testnet）：`fee_rate_buckets` 取最低非零桶（`count > 0` 且 `min >= 1`），再与回退费率取较大值。接口不可用 / testnet 端点缺失时自然回退 `1.0011 sat/kB`；UI 在 hint 里如实说明「已用回退值，请自行确认」，不谎称拿到当前费率。
+- **费率来源与回退**：在线打开流程时 `src/client/api.ts` 的 `fetchFeeRateSatsPerKb(network)` 依次尝试广播第一跳（`src/shared/config.ts` 的 `broadcasterBases(network)`，即 ARC 广播器）的 `GET {base}/policy`，取 `policy.miningFee.satoshis / bytes * 1000` 作为 sat/kB 费率——与广播方自身政策对齐，避免低费交易在首跳被 ARC 拒收。第一个解析成功即用；全部不可达 / 结构不符时回退静态兜底 `1.0011 sat/kB`；UI 在 hint 里如实说明「已用回退值，请自行确认」，不谎称拿到当前费率。
 - **十年余量下限**：远期费写进已签交易后十年内无法再改，默认留 500 sats 余量；当前费率估算高于它时跟随上调。
 - **改期 = 两笔交易两个费率**：`buildReschedule(file, pass, newLockTime, network, cancelFeeSats?, lockFeeSats?)`——`TX_cancel` 用即播动态费，重立的 `TX_lock` 用远期 `max(500, 动态)`；两者默认都是 `DEFAULT_FEE_SATS = 500`，省略时向后兼容，可分别传入不同值。线上/离线 UI 都拆成「撤回交易费 / 新时间锁费」两个输入框。
 - **离线降级**：单文件离线页取不了费率，不重写估算逻辑——即播输入预填 500，远期输入预填余量下限常量 `LONG_HORIZAN_FLOOR_SATS`（离线可用）；两者 hint 都说明「离线无法获取网络费率，请自行调整」。用户自行调整后仍走 `src/shared/manage.ts` 的同一套构造。

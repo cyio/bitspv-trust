@@ -39,7 +39,7 @@ const STATUS_POLL_DELAY_MS = 1_000
 /** WOC 的 URL 段是 test / main，不是 testnet / mainnet。 */
 const WOC_SEGMENT: Record<BsvNetwork, string> = { testnet: 'test', mainnet: 'main' }
 
-/** BananaBlocks base — 与只读 provider 回退链同源，费率接口复用它，不另造一套。 */
+/** BananaBlocks base — 只读 provider 回退链的 fallback（费率走广播器 policy，不用它）。 */
 function bananaBlocksBase (network: BsvNetwork): string {
   return network === 'mainnet'
     ? 'https://bananablocks.com/api/v1'
@@ -397,22 +397,26 @@ export interface FeeRateResult {
 }
 
 /**
- * 当前网络费率（sat/kB）：
- * BananaBlocks /mempool/stats → fee_rate_buckets 取最低非零桶（count>0 且 min>=1），
- * 再与回退费率取较大值。接口不可用 / testnet 端点缺失时自然回退 1.0011。
+ * 当前网络费率（sat/kB）：读广播第一跳（ARC 广播器）的 policy 端点，
+ * 取其 miningFee 折算成 sat/kB——与广播方自身政策对齐，低费交易不会在首跳被拒。
+ * 依次尝试每个 broadcaster base，第一个解析成功即返回；全部不可达 / 结构不符时
+ * 回退静态兜底 FALLBACK_RATE_SATS_PER_KB。
  */
 export async function fetchFeeRateSatsPerKb (network: BsvNetwork): Promise<FeeRateResult> {
-  const url = `${bananaBlocksBase(network)}/mempool/stats`
-  try {
-    const response = await fetchWithTimeout(url, { headers: { accept: 'application/json' } })
-    if (!response.ok) return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
-    const data = await response.json() as {
-      fee_rate_buckets?: Array<{ count?: number, min?: number }>
-    }
-    const bucket = data.fee_rate_buckets?.find(b => (b.count ?? 0) > 0 && (b.min ?? 0) >= 1)
-    const rate = Math.max(bucket?.min ?? 1, FALLBACK_RATE_SATS_PER_KB)
-    return { rateSatPerKb: rate, ok: true }
-  } catch {
-    return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
+  for (const base of broadcasterBases(network)) {
+    try {
+      const response = await fetchWithTimeout(`${base}/policy`, { headers: { accept: 'application/json' } })
+      if (!response.ok) continue
+      const data = await response.json() as {
+        policy?: { miningFee?: { satoshis?: number, bytes?: number } }
+      }
+      const satoshis = data.policy?.miningFee?.satoshis
+      const bytes = data.policy?.miningFee?.bytes
+      if (typeof satoshis !== 'number' || typeof bytes !== 'number') continue
+      const rate = satoshis / bytes * 1000
+      if (!Number.isFinite(rate) || rate <= 0) continue
+      return { rateSatPerKb: rate, ok: true }
+    } catch { /* 网络错 / 非 JSON：换下一个 base */ }
   }
+  return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
 }

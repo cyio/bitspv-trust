@@ -9,7 +9,7 @@
  *   fee   = ceil(bytes * rate / 1000)
  */
 
-/** 取费率失败时的回退费率（sat/kB）。 */
+/** 广播器 policy 不可达时的静态兜底费率（sat/kB）。 */
 export const FALLBACK_RATE_SATS_PER_KB = 1.0011
 
 /** 远期交易（创建 / 改期新锁）的十年余量下限（sats）。 */
