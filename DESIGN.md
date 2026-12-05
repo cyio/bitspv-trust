@@ -222,7 +222,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 | 广播（回落） | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }` | WhatsOnChain（失败则引导用户复制原文外部广播） |
 
 - base(main) = `https://api.whatsonchain.com/v1/bsv/main`，base(test) = `https://api.whatsonchain.com/v1/bsv/test`。
-- fallback(main) = `https://api.bananablocks.com/api/v1`，fallback(test) = `https://test.bananablocks.com/api/v1`。
+- fallback(main) = `https://bananablocks.com/api/v1`，fallback(test) = `https://test.bananablocks.com/api/v1`。
 - ARC base 由 `src/shared/config.ts` 的 `broadcasterBases(network)` 给出，是部署配置而非逻辑分支；没有 `efHex` 的老文件直接跳过 ARC。
 - 广播判定顺序：ARC 提交 + 最多 3 次状态轮询 → WhatsOnChain 回落 → `chainTx` 链上查证。**202/200 只算「已提交」**，`ok: true` 的 `status` 由链上查询决定（`seen` / `mined` / `pending`）。
 - CORS 已实测：`access-control-allow-origin: *`，广播端点允许 POST + Content-Type。

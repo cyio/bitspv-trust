@@ -222,7 +222,7 @@ Classified by "when the broadcast happens", not by transaction name:
 | Broadcast (fallback) | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }` | WhatsOnChain (on failure, guide the user to copy the raw bytes for external broadcast) |
 
 - base(main) = `https://api.whatsonchain.com/v1/bsv/main`, base(test) = `https://api.whatsonchain.com/v1/bsv/test`.
-- fallback(main) = `https://api.bananablocks.com/api/v1`, fallback(test) = `https://test.bananablocks.com/api/v1`.
+- fallback(main) = `https://bananablocks.com/api/v1`, fallback(test) = `https://test.bananablocks.com/api/v1`.
 - The ARC base is given by `broadcasterBases(network)` in `src/shared/config.ts` and is a deployment config rather than a logic branch; old files without `efHex` skip ARC directly.
 - Broadcast determination order: ARC submission + up to 3 status polls → WhatsOnChain fallback → `chainTx` on-chain verification. **202/200 counts only as "submitted"**, and the `status` of `ok: true` is determined by the on-chain query (`seen` / `mined` / `pending`).
 - CORS has been tested: `access-control-allow-origin: *`, and the broadcast endpoints allow POST + Content-Type.

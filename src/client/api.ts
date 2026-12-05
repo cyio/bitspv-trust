@@ -42,7 +42,7 @@ const WOC_SEGMENT: Record<BsvNetwork, string> = { testnet: 'test', mainnet: 'mai
 /** BananaBlocks base — 与只读 provider 回退链同源，费率接口复用它，不另造一套。 */
 function bananaBlocksBase (network: BsvNetwork): string {
   return network === 'mainnet'
-    ? 'https://api.bananablocks.com/api/v1'
+    ? 'https://bananablocks.com/api/v1'
     : 'https://test.bananablocks.com/api/v1'
 }
 
