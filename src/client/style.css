@@ -315,8 +315,7 @@ input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;bor
   .btn{transition:none}
 }
 
-/* Language toggle + static bilingual pairs (i18n.ts keeps <html lang> in sync). */
-.lang-toggle{background:none;border:0;padding:0;font-weight:inherit}
+/* Static bilingual pairs (i18n.ts keeps <html lang> in sync; no in-page toggle). */
 html[lang="zh"] .lang-en{display:none}
 html[lang="en"] .lang-zh{display:none}
 

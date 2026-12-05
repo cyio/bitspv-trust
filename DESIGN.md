@@ -172,7 +172,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
   - 先**校验管理口令解锁**（`verifyManagerPassphrase`：`unsealManagerVmk` → `deriveHoldingKey(vmk, slotId)` → 校验派生地址 == `slot.holdingAddress`），再展示一个**动作选择器**（撤回 / 改期，默认撤回）：同一时刻只渲染所选动作的那一个表单——改期本身就包含撤回，并排展示两张表单会读成两个独立操作。选择器下方统一提示两个动作花的是同一笔链上输入。
   - **撤回**：填任意回款地址（**留空 = 退回保管地址**，逻辑必须兑现）与**手续费（即播，默认按当前费率动态估算，可调）** → `buildCancelTx`（输出 = 保管金额 - 手续费）→ 广播/复制原文。
   - **硬改期**：选新解锁日与**两个手续费**（撤回交易费=即播动态；新时间锁费=远期 `max(500, 动态)`，见 §4.4） → 构造 `TX_cancel`（退回保管地址，扣撤回费）→ 以新 UTXO 构造新 `TX_lock`（再扣新时间锁费）→ 用 `encryptedShares` 生成**新的 N 份 capsule + 新 manager file** 当场下载；旧凭证随 `TX_cancel` 上链而作废，受益人口令不变。
-- **离线页复用同一套 UI 结构**（`src/offline/main.ts`）：状态卡 → 摘要 / 技术信息折叠 → ① 广播时间锁 ② 拼合领取；管理文件先解锁口令，再显示撤回 / 改期两张动作卡。差异只有「离线不能查链、不能一键广播」——一律展示原文，从不假装已广播。载入的主凭证直接作为第 1 份，不再要求重复放入。
+- **离线页复用同一套 UI 结构**（`src/offline/main.ts`）：状态卡 → 摘要 / 技术信息折叠 → ① 广播时间锁 ② 拼合领取；管理文件先解锁口令，再显示**与在线工作台相同的动作选择器**（撤回 / 改期，默认撤回）与所选动作的单一表单，选择器下方同样提示两个动作花的是同一笔链上输入。差异只有「离线不能查链、不能一键广播」——一律展示原文，从不假装已广播。载入的主凭证直接作为第 1 份，不再要求重复放入。
 
 ### 4.3 代码实现边界
 - `src/shared/manage.ts`（纯逻辑，不依赖 DOM）：`openFile` / `readOnChain` / `buildWithdraw` / `buildReschedule` / `buildClaim` / `downloadText`；手续费校验 `validateFeeSats` 与默认常量 `DEFAULT_FEE_SATS` 也从这里导出，线上/离线 UI 共用。

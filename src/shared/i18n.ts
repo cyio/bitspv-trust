@@ -1,17 +1,16 @@
 /**
  * Minimal bilingual plumbing (CONTRIBUTING.md 约束 13：中英文案成对改).
  *
- * Every user-facing string is an {zh,en} pair; `t()` resolves it at render time,
- * so switching language is just a re-render. The SPA header toggle re-renders via
- * `trust:lang-change`; the offline page reads storage once and its toggle reloads
- * (an honest re-render for a page with no router).
+ * Every user-facing string is an {zh,en} pair, resolved by `t()` at render time.
+ * There is no in-page toggle (user decision, 2025-12): the language is resolved
+ * once per page load by `initLang()` — `?lang=zh|en`, then the remembered choice,
+ * then `navigator.language`, then zh. Users who want another language use their
+ * browser's own page translation.
  *
  * Worker error codes stay English — they are the API contract and are asserted by
  * tests. `apiErrorMessage` renders them in the active language so the UI never
  * mixes languages again (review 2026-11: EN worker messages leaked into the CN UI).
  */
-
-import { h } from './dom.ts'
 
 export type Lang = 'zh' | 'en'
 
@@ -60,6 +59,23 @@ export const FEE_COPY = {
 }
 
 /**
+ * 设立人管理动作的共用说明（zh/en 成对，CONTRIBUTING.md 约束 13）——在线工作台与
+ * 离线恢复器展示同一对文案，避免两处措辞漂移。
+ */
+export const MANAGER_COPY = {
+  /** 撤回与改期花的是同一笔入金 UTXO，不是两个独立操作。 */
+  actionsShared: l(
+    '两个动作都会动用这笔资金的链上输入，执行其一后，另一个将不可用。',
+    'Both actions spend the same funding UTXO — once one of them is done, the other is no longer available.'
+  ),
+  /** 改期机制：撤回 + 重立，旧文件作废、新文件当场生成。 */
+  rescheduleMechanic: l(
+    '改期 = 撤回 + 重立：执行后旧文件作废，新凭证当场重新生成，受益人口令不变。',
+    'Reschedule = withdraw + re-create: the old files become void, new ones are generated on the spot, and the beneficiary passphrase stays the same.'
+  )
+}
+
+/**
  * digest 验失败（文件损坏/不完整）的统一展示文案（CONTRIBUTING.md 约束 13，zh/en 成对）。
  * core 只抛「文件已损坏」类错误串，UI 一律用这一句对外展示，不暴露实现细节。
  */
@@ -104,12 +120,45 @@ export function fileErrorMessage (err: unknown): string {
 
 const LANG_KEY = 'bitspv-trust-lang'
 
+function isLang (value: string | null | undefined): value is Lang {
+  return value === 'zh' || value === 'en'
+}
+
+/** `?lang=` 大小写归一，非法值忽略。`file://` 下 `location.search` 同样可读。 */
+function langFromUrl (): Lang | null {
+  try {
+    const value = new URLSearchParams(location.search).get('lang')?.trim().toLowerCase()
+    return isLang(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+/** 清掉 URL 上的 lang 参数，保留其余查询与 hash，避免地址栏留下记忆残留。 */
+function stripLangFromUrl (): void {
+  try {
+    const params = new URLSearchParams(location.search)
+    if (!params.has('lang')) return
+    params.delete('lang')
+    const query = params.toString()
+    history.replaceState(null, '', `${location.pathname}${query === '' ? '' : `?${query}`}${location.hash}`)
+  } catch { /* history is unavailable in some file:// contexts — the URL just keeps the param */ }
+}
+
+/** `navigator.language` 以 zh 开头 → 中文，否则英文；读不到时按中文兜底。 */
+function browserLang (): Lang {
+  let tag = ''
+  try { tag = navigator.language ?? '' } catch { /* no navigator (tests, odd embedding) */ }
+  if (tag === '') return 'zh'
+  return tag.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+}
+
 export function currentLang (): Lang {
   try {
     const stored = localStorage.getItem(LANG_KEY)
-    if (stored === 'zh' || stored === 'en') return stored
+    if (isLang(stored)) return stored
   } catch { /* storage may be disabled */ }
-  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+  return browserLang()
 }
 
 export function t (pair: L): string {
@@ -120,36 +169,18 @@ export function setLang (lang: Lang): void {
   try { localStorage.setItem(LANG_KEY, lang) } catch { /* storage may be disabled */ }
 }
 
-/** SPA: flip the language and ask the router to re-render. */
-export function toggleLang (): void {
-  setLang(currentLang() === 'zh' ? 'en' : 'zh')
-  syncLangToDocument()
-  window.dispatchEvent(new Event('trust:lang-change'))
-}
-
-/** Keep <html lang> and every .lang-toggle label in step with the stored value. */
-export function syncLangToDocument (): void {
-  const lang = currentLang()
-  document.documentElement.lang = lang
-  for (const btn of document.querySelectorAll<HTMLButtonElement>('.lang-toggle')) {
-    btn.textContent = lang === 'zh' ? '中 / EN' : 'EN / 中'
+/**
+ * 语言解析入口，页面加载时执行一次（在线 SPA 与离线单文件页共用）：
+ * `?lang=zh|en` → 本地记忆 → 浏览器语言 → 中文兜底。
+ * URL 选择会写进 localStorage，然后从地址栏移除，链接可以照常分享。
+ */
+export function initLang (): void {
+  const fromUrl = langFromUrl()
+  if (fromUrl != null) {
+    setLang(fromUrl)
+    stripLangFromUrl()
   }
-}
-
-/** Offline page: storage survives `file://`, but a reload is the honest re-render. */
-export function toggleLangReload (): void {
-  setLang(currentLang() === 'zh' ? 'en' : 'zh')
-  location.reload()
-}
-
-/** Header toggle for the SPA (`.meta` look; reset styles in `.lang-toggle`). */
-export function langToggleButton (): HTMLElement {
-  return h('button', {
-    class: 'meta lang-toggle', type: 'button',
-    text: currentLang() === 'zh' ? '中 / EN' : 'EN / 中',
-    attrs: { 'aria-label': currentLang() === 'zh' ? 'Switch to English' : '切换到中文' },
-    on: { click: () => { toggleLang() } }
-  })
+  document.documentElement.lang = currentLang()
 }
 
 /* -------------------------------------------------------- API error text ---- */
@@ -186,6 +217,7 @@ export function apiErrorMessage (code: string, status: number): string {
   return t(l(`请求失败（${status}）`, `Request failed (${status})`))
 }
 
-// Mirror the language onto <html lang> at load so the static bilingual pairs
-// (index.html trustbar / offline shell) switch with the CSS rules in style.css.
-syncLangToDocument()
+// Resolve the language once at load, before the first render: ?lang= → stored
+// choice → navigator.language → zh. <html lang> follows it (index.html ships a
+// static lang="zh" that this always corrects).
+initLang()

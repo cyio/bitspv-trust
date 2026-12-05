@@ -19,7 +19,7 @@
 import { h, mount, setStatus } from '../shared/dom.ts'
 import { LONG_HORIZAN_FLOOR_SATS } from '../shared/fee-rate.ts'
 import { fmtBsv, fmtLockTime, fingerprint, shortHex } from '../shared/format.ts'
-import { l, t, currentLang, langToggleButton, FEE_COPY, fileErrorMessage, isDigestError } from '../shared/i18n.ts'
+import { l, t, FEE_COPY, MANAGER_COPY, fileErrorMessage, isDigestError, type L } from '../shared/i18n.ts'
 import { networkOfAddress, type BsvNetwork } from '../core/network.ts'
 import { serializeCapsule } from '../core/capsule.ts'
 import { serializeManagerFile, type ManagerFile } from '../core/manager.ts'
@@ -44,7 +44,7 @@ if (window.top !== window.self) {
 let capsule: Capsule | null = null
 let check: CapsuleCheck | null = null
 let managerFile: ManagerFile | null = null
-/** Manager unlock survives a language re-render; the passphrase stays in memory. */
+/** Manager unlock survives a re-render; the passphrase stays in memory. */
 let managerUnlocked = false
 let managerPass = ''
 /** Inline (never modal) file-open failure. */
@@ -54,7 +54,6 @@ const app = document.getElementById('app')
 if (app == null) throw new Error('bitspv-trust: #app not found')
 const root: Element = app
 
-document.documentElement.lang = currentLang()
 document.title = t(l('凭证恢复器（离线） · BitSPV Trust', 'Credential restorer (offline) · BitSPV Trust'))
 
 /* ------------------------------------------------------------- helpers ---- */
@@ -228,8 +227,7 @@ function header (): HTMLElement {
   return h('header', { class: 'top' }, h('div', { class: 'shell' },
     h('div', { class: 'brand' }, 'BitSPV ', h('span', { class: 'brand-light', text: 'Trust' })),
     h('div', { class: 'top-right' },
-      h('span', { class: 'meta', text: t(l('单文件恢复器', 'Single-file restorer')) }),
-      langToggleButton())))
+      h('span', { class: 'meta', text: t(l('单文件恢复器', 'Single-file restorer')) }))))
 }
 
 function footer (): HTMLElement {
@@ -241,7 +239,6 @@ function footer (): HTMLElement {
 }
 
 function renderShell (): void {
-  document.documentElement.lang = currentLang()
   document.title = t(l('凭证恢复器（离线） · BitSPV Trust', 'Credential restorer (offline) · BitSPV Trust'))
   mount(root,
     banner(),
@@ -804,36 +801,70 @@ function renderManager (): HTMLElement {
     }
   }
 
+  // Withdrawal and reschedule spend the same funding UTXO, so two side-by-side
+  // cards read as independent operations. Same picker + single contextual form
+  // as the hosted workbench: one selected action at a time, shared caption.
+  let action: 'withdraw' | 'reschedule' = 'withdraw'
+  const actionBar = h('div', { class: 'row', attrs: { role: 'group' } })
+  const actionPanel = h('div', { class: 'mt-md' })
+
+  function actionButton (id: 'withdraw' | 'reschedule', label: L): HTMLElement {
+    return h('button', {
+      class: action === id ? 'btn btn-primary' : 'btn',
+      type: 'button', text: t(label),
+      attrs: { 'aria-pressed': action === id ? 'true' : 'false' },
+      on: {
+        click: () => {
+          if (action === id) return
+          action = id
+          renderAction()
+        }
+      }
+    })
+  }
+
+  function renderAction (): void {
+    mount(actionBar,
+      actionButton('withdraw', l('撤回资金', 'Withdraw the funds')),
+      actionButton('reschedule', l('改成新的解锁日期', 'Move the unlock date')))
+    mount(actionPanel, action === 'withdraw'
+      ? h('div', { class: 'action-card' },
+        h('h3', { text: t(l('撤回资金', 'Withdraw the funds')) }),
+        h('p', { class: 'meta', text: t(l('立即把保管地址里的资金付给指定地址。留空则退回保管地址。撤回上链后，所有凭证作废。', 'Immediately pay the funds at the holding address to an address you choose. Leave it blank to send them back to the holding address. Once on chain, every credential is void.')) }),
+        h('div', { class: 'field mt-md' },
+          h('label', { text: t(l('回款地址（可留空）', 'Payout address (optional)')) }), returnAddr),
+        feeField(withdrawFee),
+        h('button', {
+          class: 'btn btn-danger', type: 'button', text: t(l('生成撤回交易', 'Build withdrawal')),
+          on: { click: () => { void doWithdraw() } }
+        }),
+        withdrawStatus,
+        withdrawOut)
+      : h('div', { class: 'action-card danger' },
+        h('h3', { text: t(l('改成新的解锁日期', 'Move the unlock date')) }),
+        h('p', { class: 'meta', text: t(MANAGER_COPY.rescheduleMechanic) }),
+        h('div', { class: 'action-row mt-md' },
+          h('div', { class: 'field field-inline grow' },
+            h('label', { text: t(l('新解锁日期', 'New unlock date')) }), newDate),
+          h('button', {
+            class: 'btn btn-primary', type: 'button', text: t(l('生成改期交易', 'Build reschedule')),
+            on: { click: () => { void doReschedule() } }
+          })),
+        feeField(rescheduleCancelFee, FEE_COPY.cancelLabel, 'instant'),
+        feeField(rescheduleLockFee, FEE_COPY.lockLabel, 'long'),
+        rescheduleStatus,
+        cancelHost,
+        rescheduleOut))
+  }
+
+  renderAction()
+
   return h('div', null,
     ...head,
-    h('div', { class: 'action-card mt-lg' },
-      h('h3', { text: t(l('撤回资金', 'Withdraw the funds')) }),
-      h('p', { class: 'meta', text: t(l('立即把保管地址里的资金付给指定地址。留空则退回保管地址。撤回上链后，所有凭证作废。', 'Immediately pay the funds at the holding address to an address you choose. Leave it blank to send them back to the holding address. Once on chain, every credential is void.')) }),
-      h('div', { class: 'field mt-md' },
-        h('label', { text: t(l('回款地址（可留空）', 'Payout address (optional)')) }), returnAddr),
-      feeField(withdrawFee),
-      h('button', {
-        class: 'btn btn-danger', type: 'button', text: t(l('生成撤回交易', 'Build withdrawal')),
-        on: { click: () => { void doWithdraw() } }
-      }),
-      withdrawStatus,
-      withdrawOut),
-
-    h('div', { class: 'action-card danger mt-lg' },
-      h('h3', { text: t(l('改成新的解锁日期', 'Move the unlock date')) }),
-      h('p', { class: 'meta', text: t(l('改期 = 先撤回、再按新日期重新锁定。按 ① ② 顺序广播；广播后旧凭证作废，请重新分发新文件（口令不变）。', 'Rescheduling = withdraw, then re-lock on the new date. Broadcast in ① ② order; old credentials die afterwards — redistribute the new files (passphrase unchanged).')) }),
-      h('div', { class: 'action-row mt-md' },
-        h('div', { class: 'field field-inline grow' },
-          h('label', { text: t(l('新解锁日期', 'New unlock date')) }), newDate),
-        h('button', {
-          class: 'btn btn-primary', type: 'button', text: t(l('生成改期交易', 'Build reschedule')),
-          on: { click: () => { void doReschedule() } }
-        })),
-      feeField(rescheduleCancelFee, FEE_COPY.cancelLabel, 'instant'),
-      feeField(rescheduleLockFee, FEE_COPY.lockLabel, 'long'),
-      rescheduleStatus,
-      cancelHost,
-      rescheduleOut))
+    h('div', { class: 'mt-lg' },
+      actionBar,
+      h('p', { class: 'hint mt-sm', text: t(MANAGER_COPY.actionsShared) }),
+      actionPanel))
 }
 
 function defaultDate (): string {
@@ -862,8 +893,6 @@ function render (): void {
   renderWork()
 }
 
-// The hosted SPA re-renders on language change; this single-file page does the
-// same, so loaded files and an unlocked manager survive the switch.
-window.addEventListener('trust:lang-change', render)
-
+// No in-page language control: `initLang()` resolved the language before the
+// first render, so this page renders once.
 render()

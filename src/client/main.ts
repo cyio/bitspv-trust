@@ -10,14 +10,15 @@
  *            withdraw or hard-reschedule (which re-emits fresh files offline).
  *
  * All user-facing copy lives here as bilingual {zh,en} pairs (CONTRIBUTING.md 约束 13);
- * t() resolves at render time so the header language toggle is just a re-render.
+ * t() resolves at render time. The language itself has no in-page control — it is
+ * resolved once at load by `initLang()` (`?lang=`, stored choice, browser locale).
  * No server draft, no login, no email. Key material never leaves this page.
  */
 
 import { h, mount, setStatus } from '../shared/dom.ts'
 import { estimateTxFeeSats, longHorizonFeeSats, FALLBACK_RATE_SATS_PER_KB } from '../shared/fee-rate.ts'
 import { fmtBsv, fmtLockTime, fingerprint, shortHex } from '../shared/format.ts'
-import { l, t, langToggleButton, FEE_COPY, BROADCAST_COPY, fileErrorMessage, type L } from '../shared/i18n.ts'
+import { l, t, FEE_COPY, BROADCAST_COPY, MANAGER_COPY, fileErrorMessage, type L } from '../shared/i18n.ts'
 import { serializeCapsule, verifyCapsuleSet, withCapsuleDigest } from '../core/capsule.ts'
 import { buildManagerFile, serializeManagerFile, type ManagerFile } from '../core/manager.ts'
 import { deriveHoldingKey, splitBeneficiaryKey, sealShare } from '../core/keys.ts'
@@ -254,7 +255,7 @@ const T = {
       wrongPass: l('管理口令不对，或文件已损坏。', 'Wrong manager passphrase, or the file is damaged.'),
       unlocked: l('管理权限已解锁', 'Manager actions unlocked'),
       withdrawTitle: l('撤回资金', 'Withdraw the funds'),
-      actionsShared: l('两个动作都会动用这笔资金的链上输入，执行其一后，另一个将不可用。', 'Both actions spend the same funding UTXO — once one of them is done, the other is no longer available.'),
+      actionsShared: MANAGER_COPY.actionsShared,
       withdrawDesc: l('立即把保管地址里的资金付给指定地址。撤回上链后，所有凭证作废。', 'Immediately pay the funds at the holding address to an address you choose. Once on chain, every credential is void.'),
       returnLabel: l('回款地址（留空退回保管地址）', 'Payout address (blank = back to holding address)'),
       returnPlaceholder: l('可留空', 'Can be left blank'),
@@ -264,7 +265,7 @@ const T = {
       withdrawBroadcast: l('广播撤回', 'Broadcast withdrawal'),
       withdrawReady: l('撤回交易已生成，检查后广播。', 'Withdrawal ready — review and broadcast.'),
       rescheduleTitle: l('改成新的解锁日期', 'Move the unlock date'),
-      rescheduleMechanic: l('改期 = 撤回 + 重立：执行后旧文件作废，新凭证当场重新生成，受益人口令不变。', 'Reschedule = withdraw + re-create: the old files become void, new ones are generated on the spot, and the beneficiary passphrase stays the same.'),
+      rescheduleMechanic: MANAGER_COPY.rescheduleMechanic,
       newDate: l('新解锁日期', 'New unlock date'),
       buildReschedule: l('生成改期交易', 'Build reschedule'),
       rescheduleRunning: l('正在签署撤回与新锁定交易…', 'Signing the withdrawal and the new lock…'),
@@ -324,7 +325,7 @@ function feeOf (input: HTMLInputElement, satoshis?: number): number {
 
 /* --------------------------------------------------------- fee rate (online) ---- */
 
-/** 一次性取费率；语言切换重渲染复用同一请求结果，不重复请求。 */
+/** 一次性取费率；重渲染复用同一请求结果，不重复请求。 */
 let feeRatePromise: Promise<FeeRateResult> | null = null
 let feeRateCache: FeeRateResult | null = null
 function ensureFeeRate (): Promise<FeeRateResult> {
@@ -619,7 +620,7 @@ interface SavedForm {
 /** Secrets stay in memory only — never sessionStorage, never a file. */
 const secretDraft = { cred: '', manager: '' }
 
-/** Wizard position survives a language-toggle re-render (not a page reload). */
+/** Wizard position survives a re-render (not a page reload). */
 let createStep: 1 | 2 | 3 | 4 = 1
 interface CreatedSnapshot {
   network: BsvNetwork
@@ -2062,8 +2063,6 @@ function openView (): HTMLElement {
 const appEl = document.getElementById('app')
 if (appEl == null) throw new Error('bitspv-trust: #app not found')
 const app: Element = appEl
-const topRight = document.querySelector('.top-right')
-topRight?.prepend(langToggleButton())
 
 /** Network badge follows the deployment config, never a hardcoded string in HTML. */
 function paintNetworkBadge (): void {
@@ -2096,7 +2095,4 @@ function render (): void {
 }
 
 window.addEventListener('hashchange', render)
-// langToggleButton dispatches 'trust:lang-change' — a re-render is the honest
-// way to switch every bilingual pair. Loaded files survive in module state.
-window.addEventListener('trust:lang-change', render)
 render()
