@@ -1,7 +1,7 @@
 import type { BsvNetwork } from '../core/network.ts'
 
-/** 部署配置：本实例部署在测试网。迁主网时改这里并重新构建（不是运行时硬编码逻辑）。 */
-export const DEFAULT_NETWORK: BsvNetwork = 'testnet'
+/** 部署配置：本实例部署在主网。本地冒烟已通过（2026-12-05 切网流程）；改回测试网时改这里并重新构建（不是运行时硬编码逻辑）。 */
+export const DEFAULT_NETWORK: BsvNetwork = 'mainnet'
 
 /** 新建安排的默认金额（BSV）。 */
 export const DEFAULT_AMOUNT_BSV = '0.0001'

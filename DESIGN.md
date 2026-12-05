@@ -113,7 +113,7 @@ interface ManagerFile {
   export function networkOfAddress(addr: string): BsvNetwork  // /^[mn]/ → testnet，否则 mainnet
   export function networkFromHealth(h: { network?: string } | null): BsvNetwork
   ```
-- `src/shared/config.ts` 的 `DEFAULT_NETWORK` 是**部署配置**（本实例 `testnet`；迁主网时改这里并重新构建，不是运行时硬编码逻辑）。
+- `src/shared/config.ts` 的 `DEFAULT_NETWORK` 是**部署配置**（本实例 `mainnet`，2026-12-05 起；回测试网时改这里并重新构建，不是运行时硬编码逻辑）。
 - 在线创建用 `DEFAULT_NETWORK`；离线打开用 `networkOfAddress(slot.holdingAddress)` 按地址前缀推断。所有 `toAddress(network)` 都不写死 `'testnet'`。
 
 ### 3.4 时间锁原语（为什么不用 `OP_CLTV` / `OP_CSV`）
@@ -152,10 +152,10 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
    - `inspectTx(rawSourceHex)` 找到输出脚本 == `new P2PKH().lock(holdingAddress).toHex()` 的 vout，取其 sats 作为可锁金额。
 5. **兜底广播**：`broadcast()` 先把 `rawSourceHex` 交给 ARC（无 EF 则跳过），失败再直连 WhatsOnChain `POST /tx/raw`（防钱包自身没播出去）；失败不阻断，页面引导复制原文自行广播。
 6. **本地签 `TX_lock`**：`buildTimelockTx({ holdingKey, sourceTxHex, sourceVout, satoshis, beneficiaryAddress, lockTime, sequence: 1, fee: feeSats })` → `rawTxHex`, `txid`。`feeSats` 省略时为 500；创建时校验 `satoshis - feeSats >= 546`（P2PKH 粉尘下限，见 §4.4）。
-7. **本地生成全部文件并立即下载**：
+7. **本地生成全部文件，逐个点击下载**：
    - N 份 capsule（`share-1..N`，各自 `encryptedShare: sealed[i]`）
    - 1 份 manager file（`managerSeal` 封装 VMK，`sourceTxs: { [slotId]: rawSourceHex }`，`encryptedShares: sealed`）
-8. **完成态**：同时提供「下载文件」与「复制入金/时间锁交易原文」按钮（防浏览器拦截多次自动下载，也是外部广播的出口）。
+8. **完成态**：文件不自动连发——每个文件一个下载按钮，用户逐个点击（防浏览器「是否允许下载多个文件」拦截把下载静默排队）；按钮点击后进入冷却（禁用 + 「已触发下载」文案，约 8 秒后恢复），连点不会排出重复文件。同时提供「复制入金/时间锁交易原文」按钮，作为外部广播的出口。
 9. **确认徽章（非阻塞）**：页面每 10 秒直连公开接口 `GET /tx/:txid` 显示 `0 → 1 → 6+ 确认`；提示「文件已最终确定，建议 ≥1 确认后再把凭证交给受益人」。
 10. **不存任何草稿到服务端**。仅用 `sessionStorage` 暂存 Step 输入，文件生成后立即清除。
 
@@ -274,4 +274,4 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 
 - 本项目第一版正式发布，format 从 `v1` 起。草稿期的 R2 草稿/凭证/Seal 均为测试产物，不迁移、不兼容。
 - 部署：纯静态资产，`npm run deploy`（`pnpm dlx wrangler@4` 发布 assets → `trust.bitspv.com`；wrangler 不是仓内依赖，仅维护者部署时经 pnpm store 调用，本地预览用 `vite preview`）。无 Worker、无 DO、无 Cron、无服务端状态。
-- 迁主网：改 `src/shared/config.ts` 的 `DEFAULT_NETWORK` 为 `'mainnet'`，重新构建部署；离线页按地址前缀自动适配，无需改动。
+- 网络：线上部署自 2026-12-05 起为 `mainnet`（`DEFAULT_NETWORK`）；回到测试网只需把它改成 `'testnet'` 再重新构建部署；离线页按地址前缀自动适配，无需改动。

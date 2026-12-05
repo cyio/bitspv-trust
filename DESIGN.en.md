@@ -113,7 +113,7 @@ interface ManagerFile {
   export function networkOfAddress(addr: string): BsvNetwork  // /^[mn]/ → testnet, otherwise mainnet
   export function networkFromHealth(h: { network?: string } | null): BsvNetwork
   ```
-- `DEFAULT_NETWORK` in `src/shared/config.ts` is a **deployment config** (this instance: `testnet`; when migrating to mainnet, change it here and rebuild — it is not runtime hardcoded logic).
+- `DEFAULT_NETWORK` in `src/shared/config.ts` is a **deployment config** (this instance: `mainnet`, since 2026-12-05; to go back to testnet, change it here and rebuild — it is not runtime hardcoded logic).
 - Online creation uses `DEFAULT_NETWORK`; offline opening infers the network by address prefix via `networkOfAddress(slot.holdingAddress)`. All `toAddress(network)` calls avoid hardcoding `'testnet'`.
 
 ### 3.4 Timelock primitive (why not `OP_CLTV` / `OP_CSV`)
@@ -152,10 +152,10 @@ Testnet smoke testing has verified this semantics: the immature transaction was 
    - `inspectTx(rawSourceHex)` finds the vout whose output script == `new P2PKH().lock(holdingAddress).toHex()` and takes its sats as the lockable amount.
 5. **Fallback broadcast**: `broadcast()` first hands `rawSourceHex` to ARC (skipped if there is no EF), and on failure connects directly to WhatsOnChain `POST /tx/raw` (in case the wallet itself did not broadcast); failure does not block, and the page guides the user to copy the raw bytes and broadcast themselves.
 6. **Sign `TX_lock` locally**: `buildTimelockTx({ holdingKey, sourceTxHex, sourceVout, satoshis, beneficiaryAddress, lockTime, sequence: 1, fee: feeSats })` → `rawTxHex`, `txid`. `feeSats` defaults to 500 when omitted; at creation, `satoshis - feeSats >= 546` is checked (P2PKH dust floor, see §4.4).
-7. **Generate all files locally and download immediately**:
+7. **Generate all files locally and download them one by one**:
    - N capsules (`share-1..N`, each with `encryptedShare: sealed[i]`)
    - 1 manager file (`managerSeal` seals the VMK, `sourceTxs: { [slotId]: rawSourceHex }`, `encryptedShares: sealed`)
-8. **Completion state**: provides both "Download files" and "Copy funding/timelock transaction raw bytes" buttons (to avoid browser blocking of multiple automatic downloads, and also as an exit for external broadcast).
+8. **Completion state**: files are never auto-downloaded in a burst — each file gets its own download button that the user clicks one by one (avoiding the browser's "download multiple files?" prompt, which silently queues downloads); each button goes into a cooldown on click (disabled, label swapped to "download triggered", re-armed after ~8s) so repeated clicks cannot enqueue duplicate files. A "Copy funding/timelock transaction raw bytes" button is also provided as an exit for external broadcast.
 9. **Confirmation badge (non-blocking)**: every 10 seconds the page connects directly to the public interface `GET /tx/:txid` to display `0 → 1 → 6+ confirmations`; it advises "the files are final; it is recommended to wait for ≥1 confirmation before giving the capsule to the beneficiary".
 10. **No drafts are stored on any server**. `sessionStorage` is used only to temporarily hold step inputs and is cleared immediately after the files are generated.
 
@@ -274,4 +274,4 @@ Classified by "when the broadcast happens", not by transaction name:
 
 - This is the first official release of this project, with format starting at `v1`. The draft-period R2 drafts/capsules/Seal are all test artifacts and are neither migrated nor compatible.
 - Deployment: purely static assets, `npm run deploy` (`pnpm dlx wrangler@4` publishes assets → `trust.bitspv.com`; wrangler is not a repository dependency and is invoked through the pnpm store only when maintainers deploy; local preview uses `vite preview`). No Worker, no DO, no Cron, no server-side state.
-- Mainnet migration: change `DEFAULT_NETWORK` in `src/shared/config.ts` to `'mainnet'`, then rebuild and deploy; the offline page adapts automatically by address prefix and needs no changes.
+- Network: the online deployment has been `mainnet` since 2026-12-05 (`DEFAULT_NETWORK`); to return to testnet, set it to `'testnet'` and rebuild/redeploy. The offline page adapts automatically by address prefix and needs no changes.

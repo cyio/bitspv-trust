@@ -71,4 +71,4 @@ offline bundle embeds `@bsv/sdk`, which is distributed under the Open BSV Licens
 and may only be used on the BSV Blockchain — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 
-> Status: first official design, deployed as static assets only at `trust.bitspv.com` (`pnpm run deploy`). Moving to mainnet only requires changing `DEFAULT_NETWORK` in `src/shared/config.ts`, then rebuilding and redeploying. Draft-phase artifacts are test items and are not migrated.
+> Status: first official design, deployed as static assets at `trust.bitspv.com` (`pnpm run deploy`). The online build has run on **mainnet** since 2026-12-05 (`DEFAULT_NETWORK = 'mainnet'` in `src/shared/config.ts`); testnet capability remains available in local dev builds by switching that deployment config and rebuilding. Draft-phase artifacts are test items and are not migrated.

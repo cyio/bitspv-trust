@@ -98,9 +98,10 @@ vectors). All of them must be green. Do not bypass a failing check.
 
 11. **Network-adaptive: never hardcode `'testnet'` in logic.** Online creation uses
     `DEFAULT_NETWORK` in `src/shared/config.ts` (a deployment setting; changing it and
-    rebuilding moves the app to mainnet). Offline infers the network from the address
-    prefix via `networkOfAddress(slot.holdingAddress)`. Public API base URLs derive
-    from that network, so switching networks needs no client change.
+    rebuilding is all it takes to switch between mainnet and testnet). Offline infers
+    the network from the address prefix via `networkOfAddress(slot.holdingAddress)`.
+    Public API base URLs derive from that network, so switching networks needs no
+    client change.
 
 12. **Reschedule = withdraw + re-create (hard reschedule); there is no soft
     reschedule.** Old signatures never die on-chain, so re-signing the same UTXO with

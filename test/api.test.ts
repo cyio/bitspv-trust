@@ -1,7 +1,8 @@
 /**
  * api.ts 广播链回归：ARC 提交 + 轮询复核 → WhatsOnChain 回落 → chainTx 最终真相。
- * 全程 mock fetch，不发真实网络请求。WOC 路径段是 test / main，
- * 不是 DEFAULT_NETWORK 的 testnet / mainnet（曾用错导致广播 404）。
+ * 全程 mock fetch，不发真实网络请求。期望的 ARC 节点 / WoC 路径段 / 轮询次数
+ * 一律从被测代码的同一事实源（config.broadcasterBases、api.WOC_SEGMENT、
+ * api.STATUS_POLLS）推导，测试断言不另存一份网络常量表。
  */
 import { P2PKH, PrivateKey, Transaction } from '@bsv/sdk'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,7 +12,8 @@ vi.stubGlobal('document', {
   documentElement: { lang: 'zh' },
   querySelectorAll: () => []
 })
-const { broadcast } = await import('../src/client/api.ts')
+const { broadcast, STATUS_POLLS, WOC_SEGMENT } = await import('../src/client/api.ts')
+const { DEFAULT_NETWORK, broadcasterBases } = await import('../src/shared/config.ts')
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -79,7 +81,7 @@ describe('broadcast 广播链', () => {
 
     expect(result).toEqual({ ok: true, txid: LOCAL_TXID, status: 'seen' })
     const arcPost = calls.find(c => isArc(c.url) && c.method === 'POST')
-    expect(arcPost?.url).toBe('https://arcade-v2-testnet-us-1.bsvblockchain.tech/tx')
+    expect(arcPost?.url).toBe(`${broadcasterBases(DEFAULT_NETWORK)[0]}/tx`)
     expect(arcPost?.contentType).toBe('text/plain')
     expect(arcPost?.body).toBe(EF_HEX) // ARC 只接受 BRC-30 扩展格式
     expect(calls.some(c => c.url.includes('/tx/raw'))).toBe(false) // 已在 ARC 拿到上链证据
@@ -104,7 +106,7 @@ describe('broadcast 广播链', () => {
     const arcPost = calls.find(c => isArc(c.url) && c.method === 'POST')
     expect(arcPost?.body).toBe(EF_HEX) // ARC 收到的是 EF
     const woc = calls.find(c => c.url.endsWith('/tx/raw'))
-    expect(woc?.url).toBe('https://api.whatsonchain.com/v1/bsv/test/tx/raw')
+    expect(woc?.url).toBe(`https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[DEFAULT_NETWORK]}/tx/raw`)
     expect(woc?.body).toBe(JSON.stringify({ txhex: RAW_HEX })) // WoC 回落仍发原始 hex
   })
 
@@ -157,6 +159,6 @@ describe('broadcast 广播链', () => {
     expect(result.ok).toBe(true)
     expect(result.txid).toBe(LOCAL_TXID) // 本地算出的优先于广播器回报
     expect(result.status).toBe('pending')
-    expect(polls).toBe(3) // 最多 3 次，1s 间隔
+    expect(polls).toBe(broadcasterBases(DEFAULT_NETWORK).length * STATUS_POLLS) // 每个 ARC 节点最多 3 次，1s 间隔
   })
 })

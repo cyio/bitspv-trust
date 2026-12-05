@@ -32,12 +32,17 @@ const TIMEOUT_MS = 15_000
 /** ARC 提交 / 状态查询的独立上限，比只读查询更紧。 */
 const BROADCAST_TIMEOUT_MS = 8_000
 const STATUS_TIMEOUT_MS = 8_000
-/** 最多轮询 3 次、间隔 1s；拿到 SEEN_ON_NETWORK / MINED 立即停。 */
-const STATUS_POLLS = 3
+/** 最多轮询 3 次、间隔 1s；拿到 SEEN_ON_NETWORK / MINED 立即停。导出让测试从同一事实源推导。 */
+export const STATUS_POLLS = 3
 const STATUS_POLL_DELAY_MS = 1_000
 
-/** WOC 的 URL 段是 test / main，不是 testnet / mainnet。 */
-const WOC_SEGMENT: Record<BsvNetwork, string> = { testnet: 'test', mainnet: 'main' }
+/** WOC 的 URL 段是 test / main，不是 testnet / mainnet。导出让测试从同一事实源推导。 */
+export const WOC_SEGMENT: Record<BsvNetwork, string> = { testnet: 'test', mainnet: 'main' }
+
+/** 费率成功结果的缓存时长：表单重复打开直接命中，不再打网络。 */
+const FEE_RATE_TTL_MS = 60_000
+/** 按网络缓存成功费率；失败（含回退值）不入缓存，下次重试。 */
+const feeRateCache = new Map<BsvNetwork, { rateSatPerKb: number, at: number }>()
 
 /** BananaBlocks base — 只读 provider 回退链的 fallback（费率走广播器 policy，不用它）。 */
 function bananaBlocksBase (network: BsvNetwork): string {
@@ -399,24 +404,37 @@ export interface FeeRateResult {
 /**
  * 当前网络费率（sat/kB）：读广播第一跳（ARC 广播器）的 policy 端点，
  * 取其 miningFee 折算成 sat/kB——与广播方自身政策对齐，低费交易不会在首跳被拒。
- * 依次尝试每个 broadcaster base，第一个解析成功即返回；全部不可达 / 结构不符时
+ * 所有 broadcaster base 并行请求，取最先解析成功的结果（Promise.any 语义）；
+ * 成功结果按网络缓存 FEE_RATE_TTL_MS，失败不缓存。全部不可达 / 结构不符时
  * 回退静态兜底 FALLBACK_RATE_SATS_PER_KB。
  */
 export async function fetchFeeRateSatsPerKb (network: BsvNetwork): Promise<FeeRateResult> {
-  for (const base of broadcasterBases(network)) {
-    try {
-      const response = await fetchWithTimeout(`${base}/policy`, { headers: { accept: 'application/json' } })
-      if (!response.ok) continue
-      const data = await response.json() as {
-        policy?: { miningFee?: { satoshis?: number, bytes?: number } }
-      }
-      const satoshis = data.policy?.miningFee?.satoshis
-      const bytes = data.policy?.miningFee?.bytes
-      if (typeof satoshis !== 'number' || typeof bytes !== 'number') continue
-      const rate = satoshis / bytes * 1000
-      if (!Number.isFinite(rate) || rate <= 0) continue
-      return { rateSatPerKb: rate, ok: true }
-    } catch { /* 网络错 / 非 JSON：换下一个 base */ }
+  const cached = feeRateCache.get(network)
+  if (cached != null && Date.now() - cached.at < FEE_RATE_TTL_MS) {
+    return { rateSatPerKb: cached.rateSatPerKb, ok: true }
   }
-  return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
+
+  // 每个 base 的拒绝都归一成 Error，Promise.any 拿到的永远是 AggregateError；
+  // 被淘汰的分支也会被 any 挂上处理器，不会留下未处理的拒绝。
+  const attempts = broadcasterBases(network).map(async (base): Promise<number> => {
+    const response = await fetchWithTimeout(`${base}/policy`, { headers: { accept: 'application/json' } })
+    if (!response.ok) throw new Error(`policy ${response.status}`)
+    const data = await response.json() as {
+      policy?: { miningFee?: { satoshis?: number, bytes?: number } }
+    }
+    const satoshis = data.policy?.miningFee?.satoshis
+    const bytes = data.policy?.miningFee?.bytes
+    if (typeof satoshis !== 'number' || typeof bytes !== 'number') throw new Error('policy shape')
+    const rate = satoshis / bytes * 1000
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error('policy rate')
+    return rate
+  })
+
+  try {
+    const rate = await Promise.any(attempts)
+    feeRateCache.set(network, { rateSatPerKb: rate, at: Date.now() })
+    return { rateSatPerKb: rate, ok: true }
+  } catch {
+    return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
+  }
 }

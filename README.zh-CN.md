@@ -69,4 +69,4 @@ BitSPV Trust 以 [Apache License 2.0](LICENSE) 发布。单文件离线包内嵌
 该 SDK 以 Open BSV License v6 分发，仅可用于 BSV Blockchain——见
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
-> 状态：第一版正式设计，纯静态部署于 `trust.bitspv.com`（`pnpm run deploy`）。迁主网只需改 `src/shared/config.ts` 的 `DEFAULT_NETWORK`，重新构建部署。草稿期产物均为测试品，不迁移。
+> 状态：第一版正式设计，纯静态部署于 `trust.bitspv.com`（`pnpm run deploy`）。线上构建自 2026-12-05 起运行在**主网**（`src/shared/config.ts` 的 `DEFAULT_NETWORK = 'mainnet'`）；测试网能力保留在本地 dev 构建中（改回该部署配置重新构建即可）。草稿期产物均为测试品，不迁移。
