@@ -15,7 +15,7 @@
 | 状态源 | 浏览器 + R2 草稿/凭证/Seal | **只有用户本地的两类文件** |
 | 登录 | 钱包签名 → Session Cookie + CSRF | **无登录、无账号、无 Session** |
 | 服务端 | Worker + R2 草稿/凭证/Seal + DO + Cron 代播 | **无服务端代码、无服务端状态、无代播** |
-| 链上读写 | 自家 Worker 代理公开接口 | **浏览器直连公开免费接口**（只读 WhatsOnChain / BananaBlocks；广播 ARC → WhatsOnChain 回落） |
+| 链上读写 | 自家 Worker 代理公开接口 | **浏览器直连公开免费接口**（只读 BananaBlocks / WhatsOnChain；广播 ARC → WhatsOnChain 回落；费率首源 BananaBlocks policy） |
 | 广播责任 | 平台 Watchtower 到期代播 | **谁受益谁广播**：受益人在网页点按钮，或复制 `rawTxHex` 去任意渠道播 |
 | 创建流程 | 支付 → 等 6 确认（~1h）→ 回来生成凭证 | **支付返回原文 → 当场本地生成并下载全部文件（秒级）** |
 | 网络切换 | 客户端散落硬编码 `'testnet'` | 在线用部署配置 `DEFAULT_NETWORK`，离线按地址前缀自适应 |
@@ -51,9 +51,10 @@
                          │  浏览器直连（CORS 已实测支持，无 Cookie、无账号）
       ┌──────────────────▼───────────────────┐
       │  公开免费链上接口                      │
-      │  只读：WhatsOnChain（主） / BananaBlocks（备）│
+      │  只读：BananaBlocks（主） / WhatsOnChain（备）│
       │  GET  /tx/:txid          → 确认数       │
       │  GET  /tx/:txid/hex      → 交易原文      │
+      │  费率：Banana policy → 广播器 policy → 静态 │
       │  广播：ARC（EF 优先） → WhatsOnChain 回落 │
       │  POST /tx（ARC） / POST /tx/raw（WOC）   │
       └───────────────────────────────────────┘
@@ -202,7 +203,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 | 远期 | 创建 `TX_lock`、改期重立的新 `TX_lock` | `max(500, ceil(尺寸 × 当前费率 / 1000))` | 现在签、到期才播 |
 
 - **纯估算单一来源**：`src/shared/fee-rate.ts` 的 `estimateTxFeeSats(rate, { inputs, outputs })` 按 `bytes = inputs*148 + outputs*34 + 10`、`fee = ceil(bytes*rate/1000)` 计算（照 sweep 实现）；`FALLBACK_RATE_SATS_PER_KB = 1.0011`、`LONG_HORIZAN_FLOOR_SATS = 500` 也在同一模块。无 fetch、无 DOM，线上与离线共用，禁止写第二份。
-- **费率来源与回退**：在线打开流程时 `src/client/api.ts` 的 `fetchFeeRateSatsPerKb(network)` 依次尝试广播第一跳（`src/shared/config.ts` 的 `broadcasterBases(network)`，即 ARC 广播器）的 `GET {base}/policy`，取 `policy.miningFee.satoshis / bytes * 1000` 作为 sat/kB 费率——与广播方自身政策对齐，避免低费交易在首跳被 ARC 拒收。第一个解析成功即用；全部不可达 / 结构不符时回退静态兜底 `1.0011 sat/kB`；UI 在 hint 里如实说明「已用回退值，请自行确认」，不谎称拿到当前费率。
+- **费率来源与回退**：在线打开流程时 `src/client/api.ts` 的 `fetchFeeRateSatsPerKb(network)` 先读 BananaBlocks 的 `GET {base}/policy`（ARC 兼容镜像，主网 100 sat/kB 与 ARC 一致、延迟更低且无 WOC 那样的紧限流），再并行级联广播第一跳（`src/shared/config.ts` 的 `broadcasterBases(network)`，即 ARC 广播器）的 `GET {base}/policy`，取 `policy.miningFee.satoshis / bytes * 1000` 作为 sat/kB 费率——与广播方自身政策对齐，避免低费交易在首跳被 ARC 拒收。第一个解析成功即用；全部不可达 / 结构不符时回退静态兜底 `1.0011 sat/kB`；UI 在 hint 里如实说明「已用回退值，请自行确认」，不谎称拿到当前费率。测试网 Banana policy 返回 0，被既有正费率校验拒绝后级联到 ARC 测试网（1 sat/kB），无需特判。
 - **十年余量下限**：远期费写进已签交易后十年内无法再改，默认留 500 sats 余量；当前费率估算高于它时跟随上调。
 - **改期 = 两笔交易两个费率**：`buildReschedule(file, pass, newLockTime, network, cancelFeeSats?, lockFeeSats?)`——`TX_cancel` 用即播动态费，重立的 `TX_lock` 用远期 `max(500, 动态)`；两者默认都是 `DEFAULT_FEE_SATS = 500`，省略时向后兼容，可分别传入不同值。线上/离线 UI 都拆成「撤回交易费 / 新时间锁费」两个输入框。
 - **离线降级**：单文件离线页取不了费率，不重写估算逻辑——即播输入预填 500，远期输入预填余量下限常量 `LONG_HORIZAN_FLOOR_SATS`（离线可用）；两者 hint 都说明「离线无法获取网络费率，请自行调整」。用户自行调整后仍走 `src/shared/manage.ts` 的同一套构造。
@@ -215,14 +216,14 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 
 | 用途 | 请求 | 响应 | Provider |
 |---|---|---|---|
-| 查确认 | `GET {base}/tx/{txid}` · `accept: application/json` | `{ blockhash?, blocktime?, confirmations }`；404 = `{found:false}` | WhatsOnChain → BananaBlocks 回退 |
-| 查原文 | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | 纯 hex 文本（trim、偶数校验、转小写） | WhatsOnChain → BananaBlocks 回退 |
+| 查确认 | `GET {base}/tx/{txid}` · `accept: application/json` | `{ blockhash?, blocktime?, confirmations }`；404 = `{found:false}` | BananaBlocks → WhatsOnChain 回退 |
+| 查原文 | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | 纯 hex 文本（trim、偶数校验、转小写） | BananaBlocks → WhatsOnChain 回退 |
 | 广播（ARC） | `POST {arc}/tx` · `text/plain` 体为 `efHex` | `{ txid, txStatus, merklePath? }` | ARC 公开节点（主网 us-1 → eu-1；测试网 v2 us-1） |
 | 广播状态 | `GET {arc}/tx/{txid}` · `accept: application/json` | `{ txStatus, merklePath? }` | 同一个 ARC 节点 |
 | 广播（回落） | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }` | WhatsOnChain（失败则引导用户复制原文外部广播） |
 
-- base(main) = `https://api.whatsonchain.com/v1/bsv/main`，base(test) = `https://api.whatsonchain.com/v1/bsv/test`。
-- fallback(main) = `https://bananablocks.com/api/v1`，fallback(test) = `https://test.bananablocks.com/api/v1`。
+- primary(main) = `https://bananablocks.com/api/v1`，primary(test) = `https://test.bananablocks.com/api/v1`；BananaBlocks 走 Cloudflare、提供 WOC 兼容镜像、没有免费层紧限流。
+- fallback(main) = `https://api.whatsonchain.com/v1/bsv/main`，fallback(test) = `https://api.whatsonchain.com/v1/bsv/test`（免费层限流紧，实测会 429，故降为兜底）。
 - ARC base 由 `src/shared/config.ts` 的 `broadcasterBases(network)` 给出，是部署配置而非逻辑分支；没有 `efHex` 的老文件直接跳过 ARC。
 - 广播判定顺序：ARC 提交 + 最多 3 次状态轮询 → WhatsOnChain 回落 → `chainTx` 链上查证。**202/200 只算「已提交」**，`ok: true` 的 `status` 由链上查询决定（`seen` / `mined` / `pending`）。
 - CORS 已实测：`access-control-allow-origin: *`，广播端点允许 POST + Content-Type。

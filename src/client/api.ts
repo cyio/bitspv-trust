@@ -1,7 +1,7 @@
 /**
  * 直连公开区块链接口（本实例没有自己的 Worker）。
  *
- * 链上只读走公开 provider 回退（WhatsOnChain → BananaBlocks）。
+ * 链上只读走公开 provider 回退（BananaBlocks → WhatsOnChain）。
  * 广播先试网络对应的公开 ARC 节点（POST /tx + 轮询 GET /tx/{txid}），失败再回落
  * WhatsOnChain POST /tx/raw；最终以 chainTx 查询为唯一真相，202/200 只算「已提交」。
  * 全部请求 credentials: 'omit'、带超时，错误统一成 ApiError。网络由部署配置
@@ -44,18 +44,22 @@ const FEE_RATE_TTL_MS = 60_000
 /** 按网络缓存成功费率；失败（含回退值）不入缓存，下次重试。 */
 const feeRateCache = new Map<BsvNetwork, { rateSatPerKb: number, at: number }>()
 
-/** BananaBlocks base — 只读 provider 回退链的 fallback（费率走广播器 policy，不用它）。 */
-function bananaBlocksBase (network: BsvNetwork): string {
+/** BananaBlocks base — 只读 provider 首源，也是费率 policy 的首候选（ARC 兼容镜像）。 */
+export function bananaBlocksBase (network: BsvNetwork): string {
   return network === 'mainnet'
     ? 'https://bananablocks.com/api/v1'
     : 'https://test.bananablocks.com/api/v1'
 }
 
-/** 只读 provider 回退顺序：primary 失败再试 fallback。 */
+/**
+ * 只读 provider 回退顺序：primary 失败再试 fallback。
+ * BananaBlocks 主源（Cloudflare 承载、提供 WOC 兼容镜像、无紧限流），
+ * WhatsOnChain 兜底（免费层限流紧，实测会 429）。
+ */
 function baseUrls (network: BsvNetwork): string[] {
   return [
-    `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[network]}`,
-    bananaBlocksBase(network)
+    bananaBlocksBase(network),
+    `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[network]}`
   ]
 }
 
@@ -402,11 +406,12 @@ export interface FeeRateResult {
 }
 
 /**
- * 当前网络费率（sat/kB）：读广播第一跳（ARC 广播器）的 policy 端点，
- * 取其 miningFee 折算成 sat/kB——与广播方自身政策对齐，低费交易不会在首跳被拒。
- * 所有 broadcaster base 并行请求，取最先解析成功的结果（Promise.any 语义）；
- * 成功结果按网络缓存 FEE_RATE_TTL_MS，失败不缓存。全部不可达 / 结构不符时
- * 回退静态兜底 FALLBACK_RATE_SATS_PER_KB。
+ * 当前网络费率（sat/kB）：首读 BananaBlocks 的 policy 端点（ARC 兼容镜像、低延迟），
+ * 再并行级联广播第一跳（ARC 广播器）的 policy 端点，取其 miningFee 折算成 sat/kB——
+ * 与广播方自身政策对齐，低费交易不会在首跳被拒。
+ * `[BananaBlocks, ...broadcasterBases]` 每个 base 拼 `/policy` 并行请求，取最先解析
+ * 成功的结果（Promise.any 语义）；成功结果按网络缓存 FEE_RATE_TTL_MS，失败不缓存。
+ * 全部不可达 / 结构不符时回退静态兜底 FALLBACK_RATE_SATS_PER_KB。
  */
 export async function fetchFeeRateSatsPerKb (network: BsvNetwork): Promise<FeeRateResult> {
   const cached = feeRateCache.get(network)
@@ -414,9 +419,11 @@ export async function fetchFeeRateSatsPerKb (network: BsvNetwork): Promise<FeeRa
     return { rateSatPerKb: cached.rateSatPerKb, ok: true }
   }
 
+  // Banana 的 base 已带 /api/v1，拼上 /policy 正好是验证过的 ARC 兼容端点；ARC 的拼法不变。
   // 每个 base 的拒绝都归一成 Error，Promise.any 拿到的永远是 AggregateError；
   // 被淘汰的分支也会被 any 挂上处理器，不会留下未处理的拒绝。
-  const attempts = broadcasterBases(network).map(async (base): Promise<number> => {
+  const candidates = [bananaBlocksBase(network), ...broadcasterBases(network)]
+  const attempts = candidates.map(async (base): Promise<number> => {
     const response = await fetchWithTimeout(`${base}/policy`, { headers: { accept: 'application/json' } })
     if (!response.ok) throw new Error(`policy ${response.status}`)
     const data = await response.json() as {

@@ -15,7 +15,7 @@
 | State source | Browser + R2 drafts/capsules/Seal | **Only the two types of files local to the user** |
 | Login | Wallet signature → Session Cookie + CSRF | **No login, no account, no Session** |
 | Server side | Worker + R2 drafts/capsules/Seal + DO + Cron proxy broadcast | **No server-side code, no server-side state, no proxy broadcast** |
-| On-chain read/write | Own Worker proxying public interfaces | **Browser connects directly to public free interfaces** (read-only WhatsOnChain / BananaBlocks; broadcast ARC → WhatsOnChain fallback) |
+| On-chain read/write | Own Worker proxying public interfaces | **Browser connects directly to public free interfaces** (read-only BananaBlocks / WhatsOnChain; broadcast ARC → WhatsOnChain fallback; fee rate primary source BananaBlocks policy) |
 | Broadcast responsibility | Platform Watchtower proxy broadcast on expiry | **Whoever benefits broadcasts**: the beneficiary clicks a button on the page, or copies `rawTxHex` to broadcast through any channel |
 | Creation flow | Pay → wait for 6 confirmations (~1h) → return to generate capsule | **Payment returns raw bytes → generate and download all files locally on the spot (seconds)** |
 | Network switching | `'testnet'` hardcoded in scattered places in the client | Online uses the deployment config `DEFAULT_NETWORK`; offline adapts automatically by address prefix |
@@ -51,9 +51,10 @@ In one sentence: **With no server side to disappear, the files truly belong to t
                          │  Browser direct connection (CORS verified supported, no Cookie, no account)
        ┌──────────────────▼───────────────────┐
        │  Public free on-chain interfaces      │
-       │  Read-only: WhatsOnChain (primary) / BananaBlocks (backup)│
+       │  Read-only: BananaBlocks (primary) / WhatsOnChain (backup)│
        │  GET  /tx/:txid          → confirmations      │
        │  GET  /tx/:txid/hex      → raw transaction     │
+       │  Fee: Banana policy → broadcaster policy → static│
        │  Broadcast: ARC (EF preferred) → WhatsOnChain fallback│
        │  POST /tx (ARC) / POST /tx/raw (WOC)   │
        └───────────────────────────────────────┘
@@ -202,7 +203,7 @@ Classified by "when the broadcast happens", not by transaction name:
 | Deferred | Creation `TX_lock`, new `TX_lock` re-established on reschedule | `max(500, ceil(size × current rate / 1000))` | signed now, broadcast only at maturity |
 
 - **Single source for estimation only**: `estimateTxFeeSats(rate, { inputs, outputs })` in `src/shared/fee-rate.ts` computes by `bytes = inputs*148 + outputs*34 + 10` and `fee = ceil(bytes*rate/1000)` (following the sweep implementation); `FALLBACK_RATE_SATS_PER_KB = 1.0011` and `LONG_HORIZAN_FLOOR_SATS = 500` are in the same module. No fetch, no DOM, shared by online and offline; writing a second copy is forbidden.
-- **Rate source and fallback**: in the online open flow, `fetchFeeRateSatsPerKb(network)` in `src/client/api.ts` tries each first-hop broadcaster (`broadcasterBases(network)` in `src/shared/config.ts`, i.e. the ARC nodes) `GET {base}/policy` in turn and takes `policy.miningFee.satoshis / bytes * 1000` as the sat/kB rate — aligned with the broadcasters' own policy so low-fee transactions are not rejected by ARC on the first hop. The first successfully parsed response wins; when none is reachable or the shape does not match, it falls back to the static floor of `1.0011 sat/kB`; the UI states honestly in a hint that "the fallback value was used, please confirm yourself" and does not falsely claim to have the current rate.
+- **Rate source and fallback**: in the online open flow, `fetchFeeRateSatsPerKb(network)` in `src/client/api.ts` first reads BananaBlocks' `GET {base}/policy` (an ARC-compatible mirror: 100 sat/kB on mainnet, identical to ARC, with lower latency and without WOC's tight rate limits), then cascades in parallel to each first-hop broadcaster (`broadcasterBases(network)` in `src/shared/config.ts`, i.e. the ARC nodes) `GET {base}/policy` and takes `policy.miningFee.satoshis / bytes * 1000` as the sat/kB rate — aligned with the broadcasters' own policy so low-fee transactions are not rejected by ARC on the first hop. The first successfully parsed response wins; when none is reachable or the shape does not match, it falls back to the static floor of `1.0011 sat/kB`; the UI states honestly in a hint that "the fallback value was used, please confirm yourself" and does not falsely claim to have the current rate. The testnet Banana policy returns 0, which the existing positive-rate check rejects and cascades to ARC testnet (1 sat/kB) without a special case.
 - **Ten-year margin floor**: once a deferred fee is written into a signed transaction it cannot be changed for ten years, so a 500 sats margin is left by default; when the current rate estimate is higher, it follows upward.
 - **Reschedule = two transactions, two rates**: `buildReschedule(file, pass, newLockTime, network, cancelFeeSats?, lockFeeSats?)` — `TX_cancel` uses the immediate dynamic fee, and the re-established `TX_lock` uses the deferred `max(500, dynamic)`; both default to `DEFAULT_FEE_SATS = 500`, which is backward compatible when omitted, and different values can be passed separately. Both the online and offline UIs split this into two input fields: "revoke transaction fee / new timelock fee".
 - **Offline degradation**: the single-file offline page cannot fetch a rate and does not rewrite the estimation logic — the immediate input is prefilled with 500, and the deferred input is prefilled with the margin floor constant `LONG_HORIZAN_FLOOR_SATS` (available offline); both hints state "the network rate cannot be fetched offline, please adjust manually". After the user adjusts manually, the same construction in `src/shared/manage.ts` is still used.
@@ -215,14 +216,14 @@ Classified by "when the broadcast happens", not by transaction name:
 
 | Purpose | Request | Response | Provider |
 |---|---|---|---|
-| Check confirmations | `GET {base}/tx/{txid}` · `accept: application/json` | `{ blockhash?, blocktime?, confirmations }`; 404 = `{found:false}` | WhatsOnChain → BananaBlocks fallback |
-| Check raw bytes | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | plain hex text (trim, even-length check, lowercase conversion) | WhatsOnChain → BananaBlocks fallback |
+| Check confirmations | `GET {base}/tx/{txid}` · `accept: application/json` | `{ blockhash?, blocktime?, confirmations }`; 404 = `{found:false}` | BananaBlocks → WhatsOnChain fallback |
+| Check raw bytes | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | plain hex text (trim, even-length check, lowercase conversion) | BananaBlocks → WhatsOnChain fallback |
 | Broadcast (ARC) | `POST {arc}/tx` · `text/plain` body is `efHex` | `{ txid, txStatus, merklePath? }` | ARC public nodes (mainnet us-1 → eu-1; testnet v2 us-1) |
 | Broadcast status | `GET {arc}/tx/{txid}` · `accept: application/json` | `{ txStatus, merklePath? }` | the same ARC node |
 | Broadcast (fallback) | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }` | WhatsOnChain (on failure, guide the user to copy the raw bytes for external broadcast) |
 
-- base(main) = `https://api.whatsonchain.com/v1/bsv/main`, base(test) = `https://api.whatsonchain.com/v1/bsv/test`.
-- fallback(main) = `https://bananablocks.com/api/v1`, fallback(test) = `https://test.bananablocks.com/api/v1`.
+- primary(main) = `https://bananablocks.com/api/v1`, primary(test) = `https://test.bananablocks.com/api/v1`; BananaBlocks runs on Cloudflare, offers a WOC-compatible mirror, and has none of the free-tier rate limits.
+- fallback(main) = `https://api.whatsonchain.com/v1/bsv/main`, fallback(test) = `https://api.whatsonchain.com/v1/bsv/test` (tight free-tier rate limits, 429 observed in testing, hence demoted to the last resort).
 - The ARC base is given by `broadcasterBases(network)` in `src/shared/config.ts` and is a deployment config rather than a logic branch; old files without `efHex` skip ARC directly.
 - Broadcast determination order: ARC submission + up to 3 status polls → WhatsOnChain fallback → `chainTx` on-chain verification. **202/200 counts only as "submitted"**, and the `status` of `ok: true` is determined by the on-chain query (`seen` / `mined` / `pending`).
 - CORS has been tested: `access-control-allow-origin: *`, and the broadcast endpoints allow POST + Content-Type.
