@@ -131,8 +131,8 @@ const T = {
     /* step 4 */
     doneTitle: l('文件已生成', 'Files generated'),
     doneBody: l(
-      '浏览器可能拦下连续下载，下面每个文件都能单独再下一次。先等至少 1 个确认，再把凭证交出去。',
-      'Your browser may block several downloads in a row — each file can be downloaded again below. Wait for at least 1 confirmation before handing out credentials.'
+      '两份文件已生成。请逐个点击下载，两份都拿到之前不要关闭本页。先等至少 1 个确认，再把凭证交出去。',
+      'Both files are ready. Click each one to download — keep this page open until you have both. Wait for at least 1 confirmation before handing out credentials.'
     ),
     confirmPrefix: l('入金确认：', 'Funding confirmations:'),
     filesTitle: l('下载文件', 'Download the files'),
@@ -390,6 +390,32 @@ function downloadText (filename: string, text: string): void {
 
 function downloadCapsule (capsule: Capsule, index: number): void {
   downloadText(`trust-share-${index}.json`, serializeCapsule(capsule))
+}
+
+/** 下载按钮冷却时长：足够让浏览器把上一次下载落盘，也保留用户真丢文件后的重下能力。 */
+const DOWNLOAD_COOLDOWN_MS = 8_000
+
+const DOWNLOAD_COPY = {
+  cooling: l('已触发下载，稍候可再点', 'Download triggered — click again in a moment if you need another copy')
+}
+
+/**
+ * 给下载按钮套防重冷却：点击立即禁用并换成冷却文案，`DOWNLOAD_COOLDOWN_MS` 后恢复。
+ * 连点因此不会把重复文件排进浏览器的下载队列；状态只活在这个按钮的闭包里。
+ */
+function guardedDownload (button: HTMLButtonElement, fire: () => void): HTMLButtonElement {
+  const idleLabel = button.textContent ?? ''
+  button.addEventListener('click', () => {
+    if (button.disabled) return
+    fire()
+    button.disabled = true
+    button.textContent = t(DOWNLOAD_COPY.cooling)
+    setTimeout(() => {
+      button.disabled = false
+      button.textContent = idleLabel
+    }, DOWNLOAD_COOLDOWN_MS)
+  })
+  return button
 }
 
 function pageHead (title: string, lede: string): HTMLElement {
@@ -1132,9 +1158,7 @@ function newView (): HTMLElement {
     createStep = 4
     step = 4
 
-    // Files are handed to the user immediately — confirmations never gate this.
-    capsules.forEach((capsule, index) => downloadCapsule(capsule, index + 1))
-    downloadText('trust-manager.json', managerJson)
+    // Downloads are explicit: the delivery list below is the only hand-off, one click per file.
     renderStep()
   }
 
@@ -1173,18 +1197,16 @@ function newView (): HTMLElement {
         h('div', { class: 'fc-main' },
           h('div', { class: 'fc-title', text: tf(doc.shareFile, { i: index + 1 }) }),
           h('div', { class: 'fc-meta', text: plan.totalShares === 1 ? t(doc.shareFileNoteOne) : tf(doc.shareFileNote, { k: plan.threshold }) })),
-        h('button', {
-          class: 'btn btn-sm', type: 'button', text: t(l('下载', 'Download')),
-          on: { click: () => downloadCapsule(capsule, index + 1) }
-        }))),
+        guardedDownload(
+          h('button', { class: 'btn btn-sm', type: 'button', text: t(l('下载', 'Download')) }),
+          () => downloadCapsule(capsule, index + 1)))),
       h('div', { class: 'file-card primary' },
         h('div', { class: 'fc-main' },
           h('div', { class: 'fc-title', text: t(doc.managerFile) }),
           h('div', { class: 'fc-meta', text: t(doc.managerFileNote) })),
-        h('button', {
-          class: 'btn btn-sm btn-primary', type: 'button', text: t(l('下载', 'Download')),
-          on: { click: () => downloadText('trust-manager.json', snapshot.managerJson) }
-        })))
+        guardedDownload(
+          h('button', { class: 'btn btn-sm btn-primary', type: 'button', text: t(l('下载', 'Download')) }),
+          () => downloadText('trust-manager.json', snapshot.managerJson))))
 
     const body = h('div', null,
       h('div', { class: 'callout seal' },
@@ -1917,15 +1939,17 @@ function openView (): HTMLElement {
           })()
         })
         const downloads = h('div', { class: 'row mt-sm' },
-          ...result.capsules.map((capsule, index) => h('button', {
-            class: 'btn btn-sm', type: 'button',
-            text: tf(doc2.shareDownload, { i: index + 1 }),
-            on: { click: () => downloadCapsule(capsule, index + 1) }
-          })),
-          h('button', {
-            class: 'btn btn-sm btn-primary', type: 'button', text: t(doc2.managerDownload),
-            on: { click: () => downloadText('trust-manager.json', managerText(result.manager)) }
-          }))
+          ...result.capsules.map((capsule, index) => guardedDownload(
+            h('button', {
+              class: 'btn btn-sm', type: 'button',
+              text: tf(doc2.shareDownload, { i: index + 1 })
+            }),
+            () => downloadCapsule(capsule, index + 1))),
+          guardedDownload(
+            h('button', {
+              class: 'btn btn-sm btn-primary', type: 'button', text: t(doc2.managerDownload)
+            }),
+            () => downloadText('trust-manager.json', managerText(result.manager))))
         mount(rescheduleOut,
           cancelHost,
           h('div', { class: 'field' },
