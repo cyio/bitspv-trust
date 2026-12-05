@@ -254,6 +254,7 @@ const T = {
       wrongPass: l('管理口令不对，或文件已损坏。', 'Wrong manager passphrase, or the file is damaged.'),
       unlocked: l('管理权限已解锁', 'Manager actions unlocked'),
       withdrawTitle: l('撤回资金', 'Withdraw the funds'),
+      actionsShared: l('两个动作都会动用这笔资金的链上输入，执行其一后，另一个将不可用。', 'Both actions spend the same funding UTXO — once one of them is done, the other is no longer available.'),
       withdrawDesc: l('立即把保管地址里的资金付给指定地址。撤回上链后，所有凭证作废。', 'Immediately pay the funds at the holding address to an address you choose. Once on chain, every credential is void.'),
       returnLabel: l('回款地址（留空退回保管地址）', 'Payout address (blank = back to holding address)'),
       returnPlaceholder: l('可留空', 'Can be left blank'),
@@ -263,7 +264,7 @@ const T = {
       withdrawBroadcast: l('广播撤回', 'Broadcast withdrawal'),
       withdrawReady: l('撤回交易已生成，检查后广播。', 'Withdrawal ready — review and broadcast.'),
       rescheduleTitle: l('改成新的解锁日期', 'Move the unlock date'),
-      rescheduleDesc: l('改期 = 先撤回、再按新日期重新锁定。按 ① ② 顺序广播；广播后旧凭证作废，请重新分发新文件（口令不变）。', 'Rescheduling = withdraw, then re-lock on the new date. Broadcast in ① ② order; old credentials die afterwards — redistribute the new files (passphrase unchanged).'),
+      rescheduleMechanic: l('改期 = 撤回 + 重立：执行后旧文件作废，新凭证当场重新生成，受益人口令不变。', 'Reschedule = withdraw + re-create: the old files become void, new ones are generated on the spot, and the beneficiary passphrase stays the same.'),
       newDate: l('新解锁日期', 'New unlock date'),
       buildReschedule: l('生成改期交易', 'Build reschedule'),
       rescheduleRunning: l('正在签署撤回与新锁定交易…', 'Signing the withdrawal and the new lock…'),
@@ -1967,6 +1968,69 @@ function openView (): HTMLElement {
       }
     }
 
+    // Reschedule already contains a withdrawal (both spend the same funding
+    // UTXO), so two side-by-side forms read as independent operations. Show a
+    // picker, one shared caption, and exactly one contextual form at a time.
+    let action: 'withdraw' | 'reschedule' = 'withdraw'
+    const actionBar = h('div', { class: 'row', attrs: { role: 'group' } })
+    const actionPanel = h('div', { class: 'mt-md' })
+
+    function actionButton (id: 'withdraw' | 'reschedule', label: L): HTMLElement {
+      return h('button', {
+        class: action === id ? 'btn btn-primary' : 'btn',
+        type: 'button', text: t(label),
+        attrs: { 'aria-pressed': action === id ? 'true' : 'false' },
+        on: {
+          click: () => {
+            if (action === id) return
+            action = id
+            renderAction()
+          }
+        }
+      })
+    }
+
+    function renderAction (): void {
+      mount(actionBar,
+        actionButton('withdraw', doc2.withdrawTitle),
+        actionButton('reschedule', doc2.rescheduleTitle))
+      mount(actionPanel, action === 'withdraw'
+        ? h('div', { class: 'action-card' },
+          h('h3', { text: t(doc2.withdrawTitle) }),
+          h('p', { class: 'meta', text: t(doc2.withdrawDesc) }),
+          h('div', { class: 'field mt-md' },
+            h('label', { text: t(doc2.returnLabel) }), returnAddr),
+          h('div', { class: 'field' },
+            h('label', { text: t(FEE_COPY.label) }), withdrawFeeInput,
+            withdrawFeeHint),
+          h('button', {
+            class: 'btn btn-danger', type: 'button', text: t(doc2.withdraw),
+            on: { click: () => { void doWithdraw() } }
+          }),
+          withdrawStatus,
+          withdrawOut)
+        : h('div', { class: 'action-card danger' },
+          h('h3', { text: t(doc2.rescheduleTitle) }),
+          h('p', { class: 'meta', text: t(doc2.rescheduleMechanic) }),
+          h('div', { class: 'action-row mt-md' },
+            h('div', { class: 'field field-inline grow' },
+              h('label', { text: t(doc2.newDate) }), newDate),
+            h('button', {
+              class: 'btn btn-primary', type: 'button', text: t(doc2.buildReschedule),
+              on: { click: () => { void doReschedule() } }
+            })),
+          h('div', { class: 'field mt-md' },
+            h('label', { text: t(FEE_COPY.cancelLabel) }), cancelFeeInput,
+            cancelFeeHint),
+          h('div', { class: 'field' },
+            h('label', { text: t(FEE_COPY.lockLabel) }), lockFeeInput,
+            lockFeeHint),
+          rescheduleStatus,
+          rescheduleOut))
+    }
+
+    renderAction()
+
     return h('div', null,
       fileBar(t(doc.loadedFiles), t(doc.loadedManager), doc.replace),
       dropZone(true, l('拖入另一个文件，或点此选择', 'Drop another file here, or click to choose')),
@@ -1978,39 +2042,10 @@ function openView (): HTMLElement {
       callout(t(doc2.introLead), t(doc2.intro), 'seal'),
       h('div', { class: 'mt-lg' }, summary),
 
-      h('div', { class: 'action-card mt-lg' },
-        h('h3', { text: t(doc2.withdrawTitle) }),
-        h('p', { class: 'meta', text: t(doc2.withdrawDesc) }),
-        h('div', { class: 'field mt-md' },
-          h('label', { text: t(doc2.returnLabel) }), returnAddr),
-        h('div', { class: 'field' },
-          h('label', { text: t(FEE_COPY.label) }), withdrawFeeInput,
-          withdrawFeeHint),
-        h('button', {
-          class: 'btn btn-danger', type: 'button', text: t(doc2.withdraw),
-          on: { click: () => { void doWithdraw() } }
-        }),
-        withdrawStatus,
-        withdrawOut),
-
-      h('div', { class: 'action-card danger mt-lg' },
-        h('h3', { text: t(doc2.rescheduleTitle) }),
-        h('p', { class: 'meta', text: t(doc2.rescheduleDesc) }),
-        h('div', { class: 'action-row mt-md' },
-          h('div', { class: 'field field-inline grow' },
-            h('label', { text: t(doc2.newDate) }), newDate),
-          h('button', {
-            class: 'btn btn-primary', type: 'button', text: t(doc2.buildReschedule),
-            on: { click: () => { void doReschedule() } }
-          })),
-        h('div', { class: 'field mt-md' },
-          h('label', { text: t(FEE_COPY.cancelLabel) }), cancelFeeInput,
-          cancelFeeHint),
-        h('div', { class: 'field' },
-          h('label', { text: t(FEE_COPY.lockLabel) }), lockFeeInput,
-          lockFeeHint),
-        rescheduleStatus,
-        rescheduleOut))
+      h('div', { class: 'mt-lg' },
+        actionBar,
+        h('p', { class: 'hint mt-sm', text: t(doc2.actionsShared) }),
+        actionPanel))
   }
 
   // renderWork() owns the drop zone + file input + result panels inside `work`.
