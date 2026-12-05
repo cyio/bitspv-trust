@@ -1,0 +1,162 @@
+/**
+ * api.ts 广播链回归：ARC 提交 + 轮询复核 → WhatsOnChain 回落 → chainTx 最终真相。
+ * 全程 mock fetch，不发真实网络请求。WOC 路径段是 test / main，
+ * 不是 DEFAULT_NETWORK 的 testnet / mainnet（曾用错导致广播 404）。
+ */
+import { P2PKH, PrivateKey, Transaction } from '@bsv/sdk'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+// i18n 在模块加载时会碰 document；在导入 api.ts 之前先补一个最小壳。
+vi.stubGlobal('document', {
+  documentElement: { lang: 'zh' },
+  querySelectorAll: () => []
+})
+const { broadcast } = await import('../src/client/api.ts')
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+/** 带 sourceTransaction 的已签名小交易：toHexEF() 才有输入脚本可编码。
+ *  txid 由 SDK 本地算出，测试不用依赖广播器回报。 */
+const sourceKey = PrivateKey.fromRandom()
+const sourceTx = new Transaction()
+sourceTx.addOutput({ lockingScript: new P2PKH().lock(sourceKey.toAddress('testnet')), satoshis: 100_000 })
+const signedTx = new Transaction()
+signedTx.addInput({
+  sourceTXID: sourceTx.id('hex'),
+  sourceTransaction: sourceTx,
+  sourceOutputIndex: 0,
+  unlockingScriptTemplate: new P2PKH().unlock(sourceKey)
+})
+signedTx.addOutput({
+  lockingScript: new P2PKH().lock(PrivateKey.fromRandom().toAddress('testnet')),
+  satoshis: 99_000
+})
+await signedTx.sign()
+const RAW_HEX = signedTx.toHex()
+const EF_HEX = signedTx.toHexEF()
+const LOCAL_TXID = signedTx.id('hex')
+
+function json (body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  })
+}
+
+interface Call {
+  url: string
+  method: string
+  body?: string
+  contentType?: string
+}
+
+function isArc (url: string): boolean {
+  return url.includes('arcade-')
+}
+
+describe('broadcast 广播链', () => {
+  it('ARC 202 → SEEN_ON_NETWORK → 链上查到 => status seen（不回落 WoC）', async () => {
+    const calls: Call[] = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push({
+        url,
+        method,
+        ...(typeof init?.body === 'string' ? { body: init.body } : {}),
+        ...(typeof init?.headers === 'object' && init.headers != null
+          ? { contentType: (init.headers as Record<string, string>)['Content-Type'] }
+          : {})
+      })
+      if (isArc(url) && method === 'POST') return json({ txStatus: 'RECEIVED' }, 202)
+      if (isArc(url)) return json({ txStatus: 'SEEN_ON_NETWORK' })
+      return json({ confirmations: 0 })
+    })
+
+    const result = await broadcast(RAW_HEX, EF_HEX)
+
+    expect(result).toEqual({ ok: true, txid: LOCAL_TXID, status: 'seen' })
+    const arcPost = calls.find(c => isArc(c.url) && c.method === 'POST')
+    expect(arcPost?.url).toBe('https://arcade-v2-testnet-us-1.bsvblockchain.tech/tx')
+    expect(arcPost?.contentType).toBe('text/plain')
+    expect(arcPost?.body).toBe(EF_HEX) // ARC 只接受 BRC-30 扩展格式
+    expect(calls.some(c => c.url.includes('/tx/raw'))).toBe(false) // 已在 ARC 拿到上链证据
+  })
+
+  it('ARC 网络失败 → WhatsOnChain /tx/raw 回落 => ok（test 路径段）', async () => {
+    const calls: Call[] = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, ...(typeof init?.body === 'string' ? { body: init.body } : {}) })
+      if (isArc(url)) throw new Error('network down')
+      if (url.endsWith('/tx/raw')) return json({ txid: LOCAL_TXID })
+      return json({}, 404) // 链上还没查到 → pending
+    })
+
+    const result = await broadcast(RAW_HEX, EF_HEX)
+
+    expect(result.ok).toBe(true)
+    expect(result.txid).toBe(LOCAL_TXID)
+    expect(result.status).toBe('pending')
+    const arcPost = calls.find(c => isArc(c.url) && c.method === 'POST')
+    expect(arcPost?.body).toBe(EF_HEX) // ARC 收到的是 EF
+    const woc = calls.find(c => c.url.endsWith('/tx/raw'))
+    expect(woc?.url).toBe('https://api.whatsonchain.com/v1/bsv/test/tx/raw')
+    expect(woc?.body).toBe(JSON.stringify({ txhex: RAW_HEX })) // WoC 回落仍发原始 hex
+  })
+
+  it('没有 efHex（老文件/入金交易）→ 完全不请求 ARC，直接 WhatsOnChain /tx/raw', async () => {
+    const calls: Call[] = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, ...(typeof init?.body === 'string' ? { body: init.body } : {}) })
+      if (url.endsWith('/tx/raw')) return json({ txid: LOCAL_TXID })
+      return json({}, 404) // 链上还没查到 → pending
+    })
+
+    const result = await broadcast(RAW_HEX)
+
+    expect(result.ok).toBe(true)
+    expect(result.txid).toBe(LOCAL_TXID)
+    expect(result.status).toBe('pending')
+    expect(calls.some(c => isArc(c.url))).toBe(false) // 发原始 hex 给 ARC 必失败，省掉无效请求
+    const woc = calls.find(c => c.url.endsWith('/tx/raw'))
+    expect(woc?.body).toBe(JSON.stringify({ txhex: RAW_HEX }))
+  })
+
+  it('ARC 显式 REJECTED => 抛 ERR_TX_REJECTED，不回落', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      urls.push(url)
+      if (isArc(url) && init?.method === 'POST') return json({ txStatus: 'REJECTED' }, 400)
+      throw new Error('unexpected fetch')
+    })
+
+    await expect(broadcast(RAW_HEX, EF_HEX)).rejects.toMatchObject({ code: 'ERR_TX_REJECTED' })
+    expect(urls.every(isArc)).toBe(true)
+  })
+
+  it('只有提交回执、轮询无证据、链上查不到 => status pending', async () => {
+    let polls = 0
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (isArc(url) && method === 'POST') return json({ txStatus: 'PENDING_RETRY' }, 202)
+      if (isArc(url)) { polls++; return json({ txStatus: 'PENDING_RETRY' }) }
+      if (url.endsWith('/tx/raw')) return json({ txid: 'woc-only-txid' })
+      return json({}, 404)
+    })
+
+    const result = await broadcast(RAW_HEX, EF_HEX)
+
+    expect(result.ok).toBe(true)
+    expect(result.txid).toBe(LOCAL_TXID) // 本地算出的优先于广播器回报
+    expect(result.status).toBe('pending')
+    expect(polls).toBe(3) // 最多 3 次，1s 间隔
+  })
+})

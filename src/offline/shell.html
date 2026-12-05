@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!--__NOTICES__-->
+<!--
+  Single-file recovery page: no external script, no stylesheet, no Worker API.
+
+  `connect-src` permits only this machine and read-only block explorers. It never
+  permits the product Worker — a backup file must not be able to phone home to the
+  service whose disappearance it is designed to survive. Nothing in main.ts calls
+  these explorers in MVP (verification is local via inspectTx); they are declared
+  here so a future read-only "check status" action stays inside the policy.
+
+  `script-src`/`style-src` must be 'unsafe-inline' because a file opened from disk
+  cannot reference external resources. `frame-ancestors` is deliberately absent:
+  browsers ignore it in <meta>, so anti-framing is enforced at the top of the bundle.
+-->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' http://localhost:* https://localhost:* https://api.whatsonchain.com https://whatsonchain.com https://api.bananablocks.com; base-uri 'none'; form-action 'none'; object-src 'none'; img-src 'self' data:">
+<meta name="color-scheme" content="light dark">
+<title>凭证恢复器（离线） · BitSPV Trust</title>
+<style>/*__STYLE__*/</style>
+</head>
+<body>
+<div id="app"></div>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>

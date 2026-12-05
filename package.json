@@ -1,0 +1,50 @@
+{
+  "name": "bitspv-trust",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "BitSPV Trust — 零平台依赖的时间锁资金安排（标准 P2PKH 地址 + nLockTime/nSequence + 链下私钥分片）。See DESIGN.md.",
+  "license": "Apache-2.0",
+  "homepage": "https://trust.bitspv.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cyio/bitspv-trust.git"
+  },
+  "packageManager": "pnpm@10.6.4",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "npm run build:client && vite preview",
+    "build:client": "npm run build:offline && vite build",
+    "build:offline": "node scripts/build-offline.ts",
+    "deploy": "npm run build:client && pnpm dlx wrangler@4 deploy",
+    "typecheck": "bun check --no-script && bun check --no-script -p tsconfig.offline.json",
+    "lint": "oxlint src test scripts",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "build": "npm run build:client"
+  },
+  "dependencies": {
+    "@bitspv/brc100": "https://raw.githubusercontent.com/cyio/bitspv-platform/38d1d7cfcc95ae510f62439e97f0023d27470176/packages/brc100/dist/bitspv-brc100-0.1.0.tgz",
+    "@bsv/sdk": "^2.8.11",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "esbuild": "^0.21.5",
+    "oxlint": "^1.94.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.19",
+    "vitest": "^2.1.9"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "overrides": {
+      "@bsv/sdk": "$@bsv/sdk"
+    }
+  }
+}

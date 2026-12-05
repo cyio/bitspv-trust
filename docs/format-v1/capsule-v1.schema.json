@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trust.bitspv.com/schemas/format-v1/capsule-v1.schema.json",
+  "title": "BitSPV Trust beneficiary capsule (bitspv-trust-capsule/v1)",
+  "description": "Mechanical encoding of the v1 capsule contract. This schema constrains fields checked by src/core/capsule.ts and src/core/manager.ts; see README.md for digest semantics, transaction consistency rules and documented implementation ambiguities. Unknown extra properties are intentionally allowed, matching the runtime parsers.",
+  "type": "object",
+  "required": [
+    "format",
+    "trustId",
+    "title",
+    "createdAt",
+    "scheme",
+    "slots",
+    "keyMaterial",
+    "digest"
+  ],
+  "properties": {
+    "format": {
+      "const": "bitspv-trust-capsule/v1",
+      "description": "Format identifier. Must be exactly this literal."
+    },
+    "trustId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Non-empty arrangement identifier; shared by all capsules of one arrangement."
+    },
+    "title": {
+      "type": "string",
+      "description": "Human-readable arrangement title (required by the TS type; verifyCapsuleShape does not check it)."
+    },
+    "createdAt": {
+      "type": "integer",
+      "description": "Creation time, Unix seconds. The runtime parser only requires a finite number."
+    },
+    "scheme": {
+      "$ref": "#/$defs/capsuleScheme"
+    },
+    "slots": {
+      "description": "v1 supports exactly one slot. The array shape is retained for forward compatibility.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "$ref": "#/$defs/slot"
+      }
+    },
+    "keyMaterial": {
+      "description": "Encrypted beneficiary credential: full WIF for 1-of-1, a Shamir backup share for 2-of-2 / 2-of-3. Always encrypted.",
+      "type": "object",
+      "required": ["encryptedShare"],
+      "properties": {
+        "encryptedShare": {
+          "$ref": "#/$defs/encryptedShare"
+        }
+      }
+    },
+    "message": {
+      "type": "string",
+      "description": "Optional local-only note; must not contain email or identity information (product rule, not code-enforced)."
+    },
+    "digest": {
+      "$ref": "#/$defs/digest"
+    }
+  },
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Mandatory file integrity digest. SHA-256 of JSON.stringify(file object with the digest property removed), UTF-8 encoded; lowercase hex with 'sha256:' prefix. Verification must happen first and short-circuit on failure."
+    },
+    "schemeKind": {
+      "type": "string",
+      "enum": ["1-of-1", "2-of-2", "2-of-3"]
+    },
+    "capsuleScheme": {
+      "type": "object",
+      "required": ["kind", "shareIndex", "threshold", "totalShares"],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/schemeKind"
+        },
+        "shareIndex": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based index of this share; 1-of-1 is always 1. Must be within 1..totalShares."
+        },
+        "threshold": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Shares required to combine: 1 for 1-of-1, 2 for the Shamir tiers."
+        },
+        "totalShares": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total shares issued: 1 / 2 / 3 for 1-of-1 / 2-of-2 / 2-of-3."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "const": "1-of-1" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "shareIndex": { "const": 1 },
+              "threshold": { "const": 1 },
+              "totalShares": { "const": 1 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "const": "2-of-2" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "threshold": { "const": 2 },
+              "totalShares": { "const": 2 },
+              "shareIndex": { "enum": [1, 2] }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "const": "2-of-3" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "threshold": { "const": 2 },
+              "totalShares": { "const": 3 },
+              "shareIndex": { "enum": [1, 2, 3] }
+            }
+          }
+        }
+      ]
+    },
+    "slot": {
+      "type": "object",
+      "required": [
+        "slotId",
+        "label",
+        "holdingAddress",
+        "beneficiaryAddress",
+        "satoshis",
+        "lockTime",
+        "sequence",
+        "timelockTx",
+        "beneficiaryPubKey",
+        "sharePubKeys"
+      ],
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Non-empty slot identifier; keys the manager file's sourceTxs map."
+        },
+        "label": {
+          "type": "string",
+          "description": "Human-readable slot label (required by the TS type; not runtime-checked on capsules)."
+        },
+        "holdingAddress": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Settlor-controlled P2PKH address. Its prefix also selects the network for pubkey derivation (/^[mn]/ = testnet)."
+        },
+        "beneficiaryAddress": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Beneficiary P2PKH address; must equal the address derived from beneficiaryPubKey and the network of holdingAddress."
+        },
+        "satoshis": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Declared UTXO value in satoshis; the TX_lock output must be 0..1000 sats less (reserved fee)."
+        },
+        "lockTime": {
+          "type": "integer",
+          "minimum": 500000000,
+          "description": "nLockTime as Unix seconds (>= 500,000,000). Must equal the rawTx's lockTime."
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "exclusiveMaximum": 4294967295,
+          "description": "nSequence (revision number). Must be >= 1 and != 0xFFFFFFFF (4294967295) for nLockTime to be active; must equal every input sequence in rawTx."
+        },
+        "timelockTx": {
+          "$ref": "#/$defs/timelockTx"
+        },
+        "beneficiaryPubKey": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Compressed beneficiary public key (hex); must derive to beneficiaryAddress."
+        },
+        "sharePubKeys": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Opaque array in v1; the reference implementation emits it empty. Only the array shape is validated."
+        }
+      }
+    },
+    "timelockTx": {
+      "type": "object",
+      "required": ["sourceTxid", "sourceVout", "rawTxHex", "txid"],
+      "properties": {
+        "sourceTxid": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "description": "TXID of the source transaction that created the UTXO (64 hex chars; checked in manager.ts)."
+        },
+        "sourceVout": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Index of the UTXO in the source transaction."
+        },
+        "rawTxHex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]+$",
+          "description": "Signed nLockTime transaction (TX_lock). Travels with the file; anyone holding it can broadcast it once mature."
+        },
+        "txid": {
+          "type": "string",
+          "minLength": 1,
+          "description": "TXID of rawTxHex. Semantically 64 hex chars; the core verifies equality against the computed TXID rather than a regex."
+        },
+        "efHex": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F]+$",
+          "description": "Optional BRC-30 Extended Format serialization of the same signed transaction. Generated at signing time and used to broadcast via ARC-compatible broadcasters; v1 files without it remain valid."
+        }
+      }
+    },
+    "encryptedShare": {
+      "type": "object",
+      "required": ["kdf", "iterations", "salt", "iv", "ciphertext"],
+      "properties": {
+        "kdf": {
+          "const": "pbkdf2-sha256",
+          "description": "Only supported KDF in v1."
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000000,
+          "description": "PBKDF2 iteration count, stored per file. Current sealShare() writes 600,000; older files decrypt with their own value."
+        },
+        "salt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Base64-encoded 16-byte salt (current generator)."
+        },
+        "iv": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Base64-encoded 12-byte AES-GCM IV (current generator)."
+        },
+        "ciphertext": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Base64-encoded AES-256-GCM ciphertext; plaintext is a WIF or Shamir backup share (or hex VMK in managerSeal)."
+        }
+      }
+    }
+  }
+}

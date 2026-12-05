@@ -1,0 +1,3 @@
+/* The single-file page uses the exact same visual source as the hosted SPA.
+   esbuild inlines this @import into the offline HTML; no external stylesheet. */
+@import '../client/style.css';

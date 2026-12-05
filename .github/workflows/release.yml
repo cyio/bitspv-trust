@@ -1,0 +1,51 @@
+# Release: build the single-file offline recovery page and attach it to a GitHub release.
+#
+# The build is deterministic — the build id comes from the source, not the clock — so the
+# attached file can be rebuilt byte-for-byte from the tagged commit. The `.sha256` file is
+# written by the build itself and verified here before upload.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  offline-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Version comes from package.json "packageManager".
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build single-file offline page
+        run: pnpm run build:offline
+
+      - name: Verify checksum
+        working-directory: public
+        run: sha256sum -c bitspv-trust-offline.html.sha256
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --title "$tag" --generate-notes
+          gh release upload "$tag" \
+            public/bitspv-trust-offline.html \
+            public/bitspv-trust-offline.html.sha256 \
+            --clobber

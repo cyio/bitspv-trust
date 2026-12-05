@@ -1,0 +1,42 @@
+{
+  "format": "bitspv-trust-capsule/v1",
+  "trustId": "trust_fixture_v1",
+  "title": "Fixture Arrangement",
+  "createdAt": 1760000000,
+  "scheme": {
+    "kind": "2-of-3",
+    "shareIndex": 1,
+    "threshold": 2,
+    "totalShares": 3
+  },
+  "slots": [
+    {
+      "slotId": "slot-fixture-v1",
+      "label": "Fixture slot",
+      "holdingAddress": "mvoubJUNM2uQLS7Vh39aQx6GwLyRrFbX9A",
+      "beneficiaryAddress": "mtXFkWgeE7Rn9KCYjn3PjajyP4rFDS5U6R",
+      "satoshis": 100000,
+      "lockTime": 1900000000,
+      "sequence": 1,
+      "timelockTx": {
+        "sourceTxid": "7b7ede0de355cee0bcf0d0f94d95b2881e1b944be134eba4d93a90c2a89473db",
+        "sourceVout": 0,
+        "rawTxHex": "0100000001db7394a8c2903ad9a4eb34e14b941b1e88b2954df9d0f0bce0ce55e30dde7e7b000000006b483045022100ba9daee756b02c4da61d37cd9b1b5c467e87dfd86235b60045bf24fc67a885ab02206509bc14e7a22aff1681e84a5f89f0dd6372579a218c1e5d3c0ae5564c8efd1a4121032a4ea38d7fce8ebf232f1cd13c2d07966014c62e5ee8b024107e71ebdec95fb10100000001ac840100000000001976a9148ea834f5d95f2dda20e920870ef8c47f5e7fe7d088ac00b33f71",
+        "txid": "a82d05349f4de7b84b091460e3be27329f1a7d7df8e95cb77f2dfa34279f0003"
+      },
+      "beneficiaryPubKey": "025f3fd72253dcb33f92a1fe0906c3579e8ea7c42c64984c0cfa411d6a2bb46af7",
+      "sharePubKeys": []
+    }
+  ],
+  "keyMaterial": {
+    "encryptedShare": {
+      "kdf": "pbkdf2-sha256",
+      "iterations": 600000,
+      "salt": "A4Gv9WIBFX66Q0gEt11igA==",
+      "iv": "MotQt+x9KU2TY668",
+      "ciphertext": "A8U3tIH/ZHOue9rKt5qG4nH7H43/VwvvAHokFpbjU5iMYZnn9S3I/m4bDbXuWZM9mTO6GlTR700NtJzoCWVDQNL9ME2t7HYUqxqZ5Hj33N5onvBr7yTV//zr6Dn7D2/PrV0/PMjuj1NBGtJIF1tLacIjsFM="
+    }
+  },
+  "message": "Harmless public fixture — no real funds.",
+  "digest": "sha256:91d66817404821a8c194e4112a406210495f12aaba2475e257c51ed61e3ff6a7"
+}

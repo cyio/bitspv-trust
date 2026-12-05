@@ -1,0 +1,20 @@
+# bitspv-trust — 零平台依赖的时间锁资金安排（纯静态资产托管，无 Worker）
+#
+# ⚠️ TOML SCOPING TRAP: every ROOT-level key (name, routes, preview_urls, …)
+# must stay ABOVE the first table header. Keys written after a table header
+# are silently swallowed by wrangler with no error — this has caused silent deploy
+# failures before.
+#
+# No bindings, no R2, no Durable Objects, no cron, no vars: the client talks to
+# public chain APIs directly and all state lives in the user's local files.
+
+name = "bitspv-trust"
+compatibility_date = "2025-09-01"
+routes = [{ pattern = "trust.bitspv.com", custom_domain = true }]
+preview_urls = false
+
+[assets]
+directory = "./dist"
+
+[observability]
+enabled = true

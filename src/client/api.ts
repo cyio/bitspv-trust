@@ -1,0 +1,418 @@
+/**
+ * 直连公开区块链接口（本实例没有自己的 Worker）。
+ *
+ * 链上只读走公开 provider 回退（WhatsOnChain → BananaBlocks）。
+ * 广播先试网络对应的公开 ARC 节点（POST /tx + 轮询 GET /tx/{txid}），失败再回落
+ * WhatsOnChain POST /tx/raw；最终以 chainTx 查询为唯一真相，202/200 只算「已提交」。
+ * 全部请求 credentials: 'omit'、带超时，错误统一成 ApiError。网络由部署配置
+ * src/shared/config.ts 的 DEFAULT_NETWORK 决定。
+ *
+ * 单文件离线恢复器不得引入本模块——它是 wallet-tier，连接公开接口。
+ */
+
+import { Transaction } from '@bsv/sdk'
+import type { BsvNetwork } from '../core/network.ts'
+import { DEFAULT_NETWORK, broadcasterBases } from '../shared/config.ts'
+import { FALLBACK_RATE_SATS_PER_KB } from '../shared/fee-rate.ts'
+import { BROADCAST_COPY, l, t } from '../shared/i18n.ts'
+
+export class ApiError extends Error {
+  readonly code: string
+  readonly status: number
+
+  constructor (code: string, message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+const TIMEOUT_MS = 15_000
+/** ARC 提交 / 状态查询的独立上限，比只读查询更紧。 */
+const BROADCAST_TIMEOUT_MS = 8_000
+const STATUS_TIMEOUT_MS = 8_000
+/** 最多轮询 3 次、间隔 1s；拿到 SEEN_ON_NETWORK / MINED 立即停。 */
+const STATUS_POLLS = 3
+const STATUS_POLL_DELAY_MS = 1_000
+
+/** WOC 的 URL 段是 test / main，不是 testnet / mainnet。 */
+const WOC_SEGMENT: Record<BsvNetwork, string> = { testnet: 'test', mainnet: 'main' }
+
+/** BananaBlocks base — 与只读 provider 回退链同源，费率接口复用它，不另造一套。 */
+function bananaBlocksBase (network: BsvNetwork): string {
+  return network === 'mainnet'
+    ? 'https://api.bananablocks.com/api/v1'
+    : 'https://test.bananablocks.com/api/v1'
+}
+
+/** 只读 provider 回退顺序：primary 失败再试 fallback。 */
+function baseUrls (network: BsvNetwork): string[] {
+  return [
+    `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[network]}`,
+    bananaBlocksBase(network)
+  ]
+}
+
+async function fetchWithTimeout (url: string, init: RequestInit, timeoutMs: number = TIMEOUT_MS): Promise<Response> {
+  // 平台原生超时信号：省掉一次性 AbortController + setTimeout 样板。
+  // 注意超时会以 TimeoutError 而非 AbortError 拒绝；本模块统一按 ApiError 处理。
+  return await fetch(url, { ...init, credentials: 'omit', signal: AbortSignal.timeout(timeoutMs) })
+}
+
+/** JSON 体可能是空的 / 非 JSON；一律当成空对象，不让它把广播链打断。 */
+async function jsonRecord (response: Response): Promise<Record<string, unknown>> {
+  try {
+    const parsed = await response.json() as unknown
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch { /* 空体 / 非 JSON */ }
+  return {}
+}
+
+function sleep (ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function firstString (record: Record<string, unknown>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return undefined
+}
+
+function firstNumber (record: Record<string, unknown>, keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+  }
+  return undefined
+}
+
+const MSG_UNAVAILABLE = (): string => t(l('链上查询暂时不可用', 'Chain lookup is temporarily unavailable'))
+const MSG_NOT_FOUND = (): string => t(l('链上没有这笔交易', 'Transaction not found on chain'))
+
+/** 不发网络请求：网络是部署配置，构建时确定。 */
+export interface HealthResponse {
+  ok: boolean
+  network: BsvNetwork
+}
+
+export function health (): Promise<HealthResponse> {
+  return Promise.resolve({ ok: true, network: DEFAULT_NETWORK })
+}
+
+export interface ChainTxResponse {
+  txid: string
+  found: boolean
+  confirmations: number
+  blockhash?: string
+  blocktime?: number
+}
+
+/** 查确认数：依次尝试两个 provider；404 表示链上还没有这笔交易。 */
+export async function chainTx (txid: string): Promise<ChainTxResponse> {
+  for (const base of baseUrls(DEFAULT_NETWORK)) {
+    try {
+      const response = await fetchWithTimeout(`${base}/tx/${encodeURIComponent(txid)}`, {
+        headers: { accept: 'application/json' }
+      })
+      if (response.status === 404) return { txid, found: false, confirmations: 0 }
+      if (!response.ok) continue
+      const record = await response.json() as Record<string, unknown>
+      const blockhash = firstString(record, ['blockhash', 'blockHash'])
+      const blocktime = firstNumber(record, ['blocktime', 'blockTime'])
+      // 没有 confirmations 字段但有 blockhash 时按 1 确认算。
+      const confirmations = firstNumber(record, ['confirmations']) ?? (blockhash != null ? 1 : 0)
+      return {
+        txid,
+        found: true,
+        confirmations,
+        ...(blockhash != null ? { blockhash } : {}),
+        ...(blocktime != null ? { blocktime } : {})
+      }
+    } catch {
+      // 当前 provider 失败，试下一个。
+    }
+  }
+  throw new ApiError('ERR_CHAIN_UNAVAILABLE', MSG_UNAVAILABLE(), 0)
+}
+
+/** 公开交易原文：纯 hex 文本，trim / 校验偶数 hex / 转小写。 */
+export async function sourceTx (txid: string): Promise<{ txid: string, rawTxHex: string }> {
+  let sawNotFound = false
+  for (const base of baseUrls(DEFAULT_NETWORK)) {
+    // WoC 风格 {base}/tx/{id}/hex；BananaBlocks 风格去掉末尾 /api/v1 再拼回。
+    const paths = [
+      `${base}/tx/${encodeURIComponent(txid)}/hex`,
+      `${base.replace(/\/api\/v1$/, '')}/api/v1/tx/${encodeURIComponent(txid)}/hex`
+    ]
+    for (const url of paths) {
+      try {
+        const response = await fetchWithTimeout(url, { headers: { accept: 'text/plain' } })
+        if (response.status === 404) { sawNotFound = true; continue }
+        if (!response.ok) continue
+        const text = (await response.text()).trim()
+        if (!/^[0-9a-fA-F]+$/.test(text) || text.length % 2 !== 0) continue
+        return { txid, rawTxHex: text.toLowerCase() }
+      } catch {
+        // 当前 provider / 路径失败，试下一个。
+      }
+    }
+  }
+  if (sawNotFound) throw new ApiError('ERR_TX_NOT_FOUND', MSG_NOT_FOUND(), 404)
+  throw new ApiError('ERR_CHAIN_UNAVAILABLE', MSG_UNAVAILABLE(), 0)
+}
+
+/**
+ * 查入金输出是否已被花费：WhatsOnChain 用地址未花费列表，BananaBlocks 用交易
+ * outputs[].spent。两个 provider 都拿不到结论时返回 null —— 上层不得据此断言失效。
+ */
+export async function chainUtxoSpent (address: string, txid: string, vout: number): Promise<boolean | null> {
+  for (const base of baseUrls(DEFAULT_NETWORK)) {
+    try {
+      if (base.startsWith('https://api.whatsonchain.com/')) {
+        const response = await fetchWithTimeout(`${base}/address/${encodeURIComponent(address)}/unspent`, {
+          headers: { accept: 'application/json' }
+        })
+        if (!response.ok) continue
+        const list = await response.json() as Array<Record<string, unknown>>
+        if (!Array.isArray(list)) continue
+        const stillUnspent = list.some(u => u.tx_hash === txid && Number(u.tx_pos) === vout)
+        return !stillUnspent
+      }
+      const response = await fetchWithTimeout(`${base}/tx/${encodeURIComponent(txid)}`, {
+        headers: { accept: 'application/json' }
+      })
+      if (!response.ok) continue
+      const record = await response.json() as { outputs?: Array<{ index?: number, spent?: boolean }> }
+      if (!Array.isArray(record.outputs)) continue
+      const output = record.outputs.find(o => Number(o.index) === vout)
+      if (typeof output?.spent === 'boolean') return output.spent
+    } catch {
+      // 当前 provider 失败，试下一个。
+    }
+  }
+  return null
+}
+
+export type BroadcastStatus = 'seen' | 'mined' | 'pending'
+
+export interface BroadcastResponse {
+  ok: boolean
+  txid?: string
+  /** 202/200 只代表「已提交」，不是成功；最终状态以 chainTx 为准。 */
+  status?: BroadcastStatus
+  /** ARC 报 MINED 时可能附带 merklePath，仅在存在时回填。 */
+  merklePath?: string
+}
+
+/** @bsv/sdk 2.8.11 的签名是 id('hex')，没有 getId()。本地算不出时返回 undefined。 */
+function localTxidOf (rawTxHex: string): string | undefined {
+  try {
+    return Transaction.fromHex(rawTxHex).id('hex')
+  } catch {
+    return undefined
+  }
+}
+
+function arcStatus (record: Record<string, unknown>): string | undefined {
+  return firstString(record, ['txStatus', 'status'])?.toUpperCase()
+}
+
+function isTerminalArcStatus (status: string): boolean {
+  return status === 'REJECTED' || status === 'DOUBLE_SPEND_ATTEMPTED'
+}
+
+function terminalArcError (status: string): ApiError {
+  return new ApiError(
+    'ERR_TX_REJECTED',
+    status === 'DOUBLE_SPEND_ATTEMPTED' ? t(BROADCAST_COPY.doubleSpend) : t(BROADCAST_COPY.rejected),
+    400
+  )
+}
+
+function isTerminalError (err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'ERR_TX_REJECTED'
+}
+
+interface PollResult {
+  seen: boolean
+  merklePath?: string
+}
+
+/** ARC 状态查询：最多 3 次、1s 间隔；只在 SEEN_ON_NETWORK / MINED 停。 */
+async function pollArcStatus (base: string, txid: string): Promise<PollResult> {
+  for (let attempt = 0; attempt < STATUS_POLLS; attempt++) {
+    if (attempt > 0) await sleep(STATUS_POLL_DELAY_MS)
+    try {
+      const response = await fetchWithTimeout(
+        `${base}/tx/${encodeURIComponent(txid)}`,
+        { headers: { accept: 'application/json' } },
+        STATUS_TIMEOUT_MS
+      )
+      if (response.status >= 500) continue
+      const record = await jsonRecord(response)
+      const status = arcStatus(record)
+      if (status != null && isTerminalArcStatus(status)) throw terminalArcError(status)
+      if (status === 'SEEN_ON_NETWORK' || status === 'MINED') {
+        const merklePath = firstString(record, ['merklePath'])
+        return { seen: true, ...(merklePath != null ? { merklePath } : {}) }
+      }
+    } catch (err) {
+      if (isTerminalError(err)) throw err
+      // 网络错误 / 超时：本轮作废，继续下一次轮询。
+    }
+  }
+  return { seen: false }
+}
+
+/**
+ * 广播已签名的公开原文。顺序：网络对应的 ARC 节点（提交 + 轮询复核）→
+ * WhatsOnChain POST /tx/raw → chainTx 查证。
+ *
+ * ARC 只接受 BRC-30 扩展格式（EF），所以只有拿到 efHex 时才走 ARC 分支；
+ * 没有 efHex（老文件 / 入金交易）时完全跳过 ARC，直接回落 WhatsOnChain。
+ * 任何重试都发同一份字节，绝不从输入重建交易。本地 txid 始终由 rawTxHex 计算。
+ * 202/200 只算「已提交」，ok=true 的最终 status 由链上决定。
+ * 全链路都没拿到提交回执且链上查不到时抛 ApiError，由前端引导用户复制原文。
+ */
+export async function broadcast (rawTxHex: string, efHex?: string): Promise<BroadcastResponse> {
+  const local = localTxidOf(rawTxHex)
+  let reportedTxid: string | undefined
+  let submitted = false
+  let seen = false
+  let merklePath: string | undefined
+  let fallbackError: ApiError | undefined
+
+  if (efHex != null && efHex !== '') {
+    for (const base of broadcasterBases(DEFAULT_NETWORK)) {
+      try {
+        const response = await fetchWithTimeout(`${base}/tx`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain', accept: 'application/json' },
+          body: efHex
+        }, BROADCAST_TIMEOUT_MS)
+        const record = await jsonRecord(response)
+        const status = arcStatus(record)
+        if (status != null && isTerminalArcStatus(status)) throw terminalArcError(status)
+        if (!response.ok) continue // 4xx/5xx：换下一个节点
+        const bodyTxid = firstString(record, ['txid'])
+        if (bodyTxid != null) reportedTxid = bodyTxid
+        submitted = true
+        if (status === 'SEEN_ON_NETWORK' || status === 'MINED') {
+          const mp = firstString(record, ['merklePath'])
+          if (mp != null) merklePath = mp
+          seen = true
+          break
+        }
+        // RECEIVED / PENDING_RETRY 只是提交回执，必须轮询复核。
+        if (local != null) {
+          const polled = await pollArcStatus(base, local)
+          if (polled.seen) {
+            if (polled.merklePath != null) merklePath = polled.merklePath
+            seen = true
+            break
+          }
+        }
+      } catch (err) {
+        if (isTerminalError(err)) throw err
+        // 网络错误 / 超时：换下一个 ARC 节点，原文不变。
+      }
+    }
+  }
+
+  // ARC 没有给出上链证据（或没有 EF 可发）：回落到原有 WhatsOnChain 路径。
+  if (!seen) {
+    const url = `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[DEFAULT_NETWORK]}/tx/raw`
+    try {
+      const response = await fetchWithTimeout(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ txhex: rawTxHex })
+      })
+      const body = await response.text()
+      if (!response.ok) {
+        // WoC 的 400 常是「已知交易 / bad-txn-update」，不是广播失败——
+        // 交给最后的 chainTx 判定，不在这里报错。
+        if (response.status !== 400) {
+          fallbackError = new ApiError(
+            'ERR_BROADCAST_FAILED',
+            t(l(`广播失败（${response.status}）`, `Broadcast failed (${response.status})`)),
+            response.status
+          )
+        }
+      } else {
+        submitted = true
+        try {
+          const parsed = JSON.parse(body) as { txid?: unknown }
+          if (typeof parsed.txid === 'string' && parsed.txid !== '') reportedTxid = parsed.txid
+        } catch {
+          // 非 JSON 响应体：仍算已提交，只是拿不到 txid。
+        }
+      }
+    } catch (err) {
+      fallbackError = err instanceof ApiError
+        ? err
+        : new ApiError(
+            'ERR_BROADCAST_FAILED',
+            t(l(`广播失败：${String(err)}`, `Broadcast failed: ${String(err)}`)),
+            0
+          )
+    }
+  }
+
+  // 最终真相：链上查询。本地 txid 优先，拿不到才用广播器回报的。
+  const txid = local ?? reportedTxid
+  let chain: ChainTxResponse | null = null
+  if (txid != null) {
+    try { chain = await chainTx(txid) } catch { chain = null }
+  }
+  if (chain?.found === true) {
+    return {
+      ok: true,
+      txid: txid ?? chain.txid,
+      status: chain.confirmations > 0 || merklePath != null ? 'mined' : 'seen',
+      ...(merklePath != null ? { merklePath } : {})
+    }
+  }
+  if (!submitted && !seen) {
+    throw fallbackError ?? new ApiError('ERR_BROADCAST_FAILED', t(BROADCAST_COPY.failed), 0)
+  }
+  return {
+    ok: true,
+    ...(txid != null ? { txid } : {}),
+    status: 'pending',
+    ...(merklePath != null ? { merklePath } : {})
+  }
+}
+
+export interface FeeRateResult {
+  /** 当前费率（sat/kB）；取数失败时是回退值。 */
+  rateSatPerKb: number
+  /** 是否真的从接口取到；false 表示用了回退值，UI 要如实说明。 */
+  ok: boolean
+}
+
+/**
+ * 当前网络费率（sat/kB）：
+ * BananaBlocks /mempool/stats → fee_rate_buckets 取最低非零桶（count>0 且 min>=1），
+ * 再与回退费率取较大值。接口不可用 / testnet 端点缺失时自然回退 1.0011。
+ */
+export async function fetchFeeRateSatsPerKb (network: BsvNetwork): Promise<FeeRateResult> {
+  const url = `${bananaBlocksBase(network)}/mempool/stats`
+  try {
+    const response = await fetchWithTimeout(url, { headers: { accept: 'application/json' } })
+    if (!response.ok) return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
+    const data = await response.json() as {
+      fee_rate_buckets?: Array<{ count?: number, min?: number }>
+    }
+    const bucket = data.fee_rate_buckets?.find(b => (b.count ?? 0) > 0 && (b.min ?? 0) >= 1)
+    const rate = Math.max(bucket?.min ?? 1, FALLBACK_RATE_SATS_PER_KB)
+    return { rateSatPerKb: rate, ok: true }
+  } catch {
+    return { rateSatPerKb: FALLBACK_RATE_SATS_PER_KB, ok: false }
+  }
+}

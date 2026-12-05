@@ -1,0 +1,374 @@
+/* BitSPV Trust — self-contained BitSPV brand palette;
+   the values in :root below are the light theme, the dark block mirrors it with the
+   same hues at dark-appropriate lightness. Do not introduce a third palette. Ledger
+   rules:
+   1px lines, 2px radius, no shadows, green #067a52 as the only action colour. */
+
+:root {
+  /* 让浏览器原生 UI（滚动条/表单/画布）跟随明暗主题，避免首屏白闪；
+     色值仍由下方 @media 块镜像 tokens.json，保持单一配色源。 */
+  color-scheme: light dark;
+  --paper:#fff; --paper-2:#f3f3f3; --ink:#3b3b3b; --ink-2:#616161; --ink-3:#6b6b6b;
+  --rule:#e5e5e5; --rule-strong:#cecece;
+  --accent:#067a52; --accent-hover:#056545; --accent-soft:#e9f4ee; --on-accent:#fff;
+  --seal:#1a7f37; --seal-text:#136c2e; --seal-soft:#e7f5ec; --seal-border:#a7d7b8;
+  --danger:#c72e0f; --warn:#8a5a00; --warn-soft:#fbf4e6; --warn-border:#e7cfa4;
+  --bitcoin:#f7931a;
+  --sans:system-ui,-apple-system,"Segoe UI","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+  --r:2px; --ease:cubic-bezier(.2,.7,.3,1);
+  /* 全站只有这三档垂直间距：组内 8 / 关联块 14 / 分区 22。
+     替代散落的 10/12/14/18/20/22px 内联值，统一节奏。 */
+  --sp-1:8px; --sp-2:14px; --sp-3:22px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper:#1f1f1f; --paper-2:#262626; --ink:#ccc; --ink-2:#a8a8a8; --ink-3:#9d9d9d;
+    --rule:#2b2b2b; --rule-strong:#3c3c3c;
+    --accent:#45e0a0; --accent-hover:#5fe8ad; --accent-soft:#16281c; --on-accent:#04231a;
+    --seal:#3fb950; --seal-text:#56d364; --seal-soft:#16281c; --seal-border:#2b5135;
+    --danger:#f85149; --warn:#d29922; --warn-soft:#2b2415; --warn-border:#5c4a1f;
+  }
+}
+
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/20px var(--sans)}
+a{color:var(--accent);text-decoration:none}
+a:hover{color:var(--accent-hover);text-decoration:underline}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;line-height:36px;font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+h2{font-size:19px;line-height:26px;font-weight:600;text-wrap:balance}
+h3{font-size:14px;line-height:20px;font-weight:600}
+.num{font-variant-numeric:tabular-nums}
+.muted{color:var(--ink-2)}
+.meta{color:var(--ink-3);font-size:12px;line-height:17px}
+.label{font-size:10px;line-height:14px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+
+/* 间距/布局工具类：DOM 里不再写零散的 margin/flex 内联值 */
+.mt-sm{margin-top:var(--sp-1)}
+.mt-md{margin-top:var(--sp-2)}
+.mt-lg{margin-top:var(--sp-3)}
+.mb-md{margin-bottom:var(--sp-2)}
+.mb-lg{margin-bottom:var(--sp-3)}
+.grow{flex:1;min-inline-size:0}
+.label-block{display:block}
+/* 说明文字统一为 12px 弱化色；仅保留与上一元素的细微间距 */
+.hint{font-size:12px;line-height:18px;color:var(--ink-2)}
+
+/* shell */
+.shell{max-width:720px;margin:0 auto;padding:0 24px}
+.shell-wide{max-width:960px;margin:0 auto;padding:0 24px}
+header.top{border-bottom:1px solid var(--rule);height:56px;display:flex;align-items:center}
+header.top .shell,header.top .shell-wide{display:flex;align-items:center;justify-content:space-between;width:100%}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;color:var(--ink)}
+.brand:hover{text-decoration:none;color:var(--ink)}
+.brand-light{font-weight:400}
+/* 成功/警告/失败三态共用同一块 margin，避免红色条紧贴上方按钮区 */
+.inline-status{margin:var(--sp-3) 0;padding:10px 12px;border-left:2px solid var(--seal);background:var(--seal-soft);font-size:12px;line-height:18px;color:var(--seal-text);font-variant-numeric:tabular-nums}
+.inline-status[hidden]{display:none}
+.inline-status.status-warn{border-left-color:var(--warn);background:var(--warn-soft);color:var(--warn)}
+.inline-status.status-err{border-left-color:var(--danger);background:var(--paper-2);color:var(--danger)}
+/* network chip: testnet is the one piece of context that must never be missed */
+.net-chip{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:0 9px;border:1px solid var(--warn-border);border-radius:var(--r);background:var(--warn-soft);color:var(--warn);font-size:11px;line-height:17px;font-weight:500;white-space:nowrap}
+.net-chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.net-chip[data-net=mainnet]{border-color:var(--seal-border);background:var(--seal-soft);color:var(--seal-text)}
+.top-right{display:flex;align-items:center;gap:14px}
+.avatar{width:28px;height:28px;border-radius:50%;background:var(--paper-2);border:1px solid var(--rule-strong);display:grid;place-items:center;font-size:11px;color:var(--ink-2)}
+
+/* page head */
+.page-head{padding:46px 0 26px}
+.page-head h1{margin-bottom:8px}
+.page-head .lede{font-size:17px;line-height:27px;color:var(--ink-2);max-width:56ch}
+
+/* buttons: one solid per screen, reserved for irreversible writes */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:var(--r);border:1px solid var(--rule-strong);background:var(--paper);color:var(--ink);font-size:13px;line-height:18px;font-weight:500;white-space:nowrap;flex-shrink:0;transition:background var(--ease) 120ms,border-color var(--ease) 120ms}
+.btn:hover{background:var(--paper-2);text-decoration:none}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn-primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-sm{min-height:34px;padding:0 12px;font-size:12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row-between{display:flex;gap:16px;align-items:center;justify-content:space-between}
+/* 按钮 + 带标签输入框同排：按钮对齐到 input 底部，而不是 field（含 label）的中部 */
+.action-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+/* field 嵌进 action-row 时清掉默认下间距，避免按钮被 label 顶高
+   （写成 .field.field-inline 以提高优先级，盖过后面的 .field 默认 margin-bottom） */
+.field.field-inline{margin:0;min-inline-size:0}
+
+/* chips: state only — protocol parameters use .num, never a chip */
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:0 8px;border:1px solid var(--rule-strong);border-radius:var(--r);font-size:12px;line-height:17px;color:var(--ink-2);background:var(--paper)}
+.chip-seal{background:var(--seal-soft);border-color:var(--seal-border);color:var(--seal-text)}
+.chip-warn{background:var(--warn-soft);border-color:var(--warn-border);color:var(--warn)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);margin-bottom:26px}
+.stat{padding:18px 0}
+.stat+.stat{padding-left:22px;border-left:1px solid var(--rule)}
+.stat .num{display:block;font-size:26px;line-height:32px;font-weight:600;letter-spacing:-.02em;margin-top:6px}
+
+/* list + cards */
+.section-bar{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:var(--sp-2)}
+.trust{border-top:1px solid var(--rule);padding:22px 0}
+.trust:last-child{border-bottom:1px solid var(--rule)}
+.trust-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:var(--sp-2)}
+.trust-title h2{font-size:17px;line-height:24px}
+.trust-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 26px}
+.kv{display:flex;flex-direction:column;gap:4px}
+.kv .num{font-size:19px;font-weight:600;line-height:24px;letter-spacing:-.01em}
+/* 摘要/管理文件里的普通值：降回 14px，长地址与 txid 任意处换行 */
+.kv .kv-num{font-size:14px;line-height:20px;overflow-wrap:anywhere}
+.trust-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px;flex-wrap:wrap}
+.timeline{display:flex;align-items:center;gap:0;margin-top:16px}
+.tl-seg{height:3px;background:var(--rule);flex:1}
+.tl-seg.done{background:var(--accent)}
+.tl-node{width:9px;height:9px;border-radius:50%;border:2px solid var(--rule-strong);background:var(--paper);flex:none}
+.tl-node.done{background:var(--accent);border-color:var(--accent)}
+.tl-labels{display:flex;justify-content:space-between;margin-top:8px}
+
+/* callout */
+.callout{border:1px solid var(--rule-strong);border-left:3px solid var(--accent);border-radius:var(--r);background:var(--paper-2);padding:16px 18px;font-size:13px;line-height:20px;color:var(--ink-2)}
+.callout strong{color:var(--ink)}
+.callout.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+.callout.seal{border-left-color:var(--seal);background:var(--seal-soft)}
+
+/* holding-address QR (create step 2) */
+.addr-qr{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-top:8px}
+.addr-qr .num{flex:1;min-width:220px}
+.addr-qr-img{width:132px;height:132px;flex:none;object-fit:contain;background:#fff;border:1px solid var(--rule-strong);border-radius:var(--r);padding:6px}
+
+/* forms */
+.field{margin-bottom:var(--sp-3)}
+.field label{display:block;font-size:13px;font-weight:500;margin-bottom:8px}
+.field .hint{margin-top:6px}
+input[type=text],input[type=email],input[type=number],input[type=date],input[type=password],select{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--rule-strong);border-radius:var(--r);background:var(--paper)}
+input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+.input-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+
+/* option cards — compact radio rows: no tall empty boxes, same height on mobile */
+.options{display:flex;flex-direction:column;gap:8px}
+.option{display:grid;grid-template-columns:16px 1fr auto;grid-template-rows:auto auto;gap:2px 12px;align-items:start;padding:12px 14px;min-height:0;text-align:left;background:var(--paper);border:1px solid var(--rule-strong);border-radius:var(--r)}
+.option:hover{border-color:var(--accent)}
+.option.selected{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--accent-soft)}
+.option .opt-dot{grid-row:1 / span 2;width:16px;height:16px;margin-top:2px;border-radius:50%;border:1px solid var(--rule-strong);background:var(--paper);display:grid;place-items:center}
+.option.selected .opt-dot{border-color:var(--accent);background:var(--accent)}
+.option.selected .opt-dot::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--on-accent)}
+.option .opt-name{font-weight:600;font-size:14px;line-height:20px}
+.option .opt-meta{font-size:12px;line-height:20px;color:var(--ink-3)}
+.option .opt-desc{grid-column:2 / 4;font-size:12px;line-height:18px;color:var(--ink-2)}
+
+/* wizard progress */
+.steps{display:flex;gap:10px;border-bottom:1px solid var(--rule);margin:24px 0 26px}
+.step{flex:1;display:flex;align-items:center;gap:7px;padding:0 0 10px;border-bottom:2px solid transparent;font-size:12px;color:var(--ink-3)}
+.step .n{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--rule-strong);font-size:11px;line-height:1;flex:none}
+.step.done{color:var(--ink-2)}
+.step.done .n{border-color:var(--accent);color:var(--accent)}
+.step.current{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+.step.current .n{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.step-head h2{font-size:22px;line-height:28px}
+.step-head .hint{max-width:58ch}
+
+/* dropzone */
+.drop{border:1px dashed var(--rule-strong);border-radius:var(--r);min-height:132px;padding:16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;background:var(--paper-2);color:var(--ink-2);cursor:pointer}
+.drop.compact{min-height:0;flex-direction:row;align-items:center;justify-content:space-between;text-align:left;padding:10px 14px;margin-top:10px;gap:12px}
+.drop.compact .fname{font-weight:500;font-size:12px;color:var(--ink-2)}
+.drop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.drop.filled{border-style:solid;border-color:var(--accent);background:var(--accent-soft);align-items:stretch;text-align:left}
+.drop .glyph{width:28px;height:28px;color:var(--ink-3)}
+.drop.filled .glyph{color:var(--accent)}
+.drop .fname{font-weight:600;color:var(--ink);font-size:13px}
+.drop .fmeta{font-size:12px;color:var(--ink-2)}
+
+/* payout */
+.payout{border-top:1px solid var(--rule);margin-top:22px;padding-top:18px}
+.pay-row{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--rule);gap:14px}
+.pay-row .addr{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pay-row .amt{font-weight:600;white-space:nowrap}
+
+/* raw transaction */
+.rawtx{margin:14px 0 0;padding:12px;border:1px solid var(--rule);border-radius:var(--r);background:var(--paper-2);font-size:11px;line-height:17px;color:var(--ink-2);white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+
+/* first-class copy-raw-tx control: button + a hidden readonly fallback area */
+.copy-ctl{display:inline-flex;flex-direction:column;align-items:flex-start;gap:8px}
+.copy-area{width:100%;min-width:260px;max-width:100%;font-size:11px;line-height:17px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+/* keep the copy button and its one-line explanation as a single group */
+.copy-export{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:var(--sp-2)}
+.copy-export .hint{margin:0}
+
+/* auth placeholder */
+.auth-panel{margin-top:34px;padding-top:18px;border-top:1px solid var(--rule)}
+.auth-panel .section-bar{margin-bottom:8px}
+
+/* footer note */
+.footnote{border-top:1px solid var(--rule);margin-top:40px;padding:20px 0 46px;font-size:12px;line-height:19px;color:var(--ink-3)}
+.nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px}
+
+/* offline banner */
+.offline-banner{background:var(--warn-soft);border-bottom:1px solid var(--warn-border);color:var(--warn);padding:9px 24px;font-size:12px;display:flex;align-items:center;gap:8px;justify-content:center}
+
+/* ---------------------------------------------------- v1.1 flow surfaces ---- */
+
+.btn-lg{min-height:48px;padding:0 20px;font-size:14px}
+.btn-ghost{border-color:transparent;background:transparent;color:var(--ink-2)}
+.btn-ghost:hover{background:var(--paper-2);color:var(--ink)}
+.btn-danger{border-color:var(--danger);color:var(--danger);background:var(--paper)}
+.btn-danger:hover{background:var(--warn-soft);border-color:var(--danger)}
+
+/* compact summary (review step + workbench) */
+.summary{border:1px solid var(--rule-strong);border-radius:var(--r);background:var(--paper-2);padding:14px 16px}
+.summary-row{display:flex;justify-content:space-between;align-items:baseline;gap:18px;padding:7px 0;border-bottom:1px solid var(--rule);font-size:13px;line-height:20px}
+.summary-row:last-child{border-bottom:0}
+.summary-row .k{color:var(--ink-3);flex:none}
+.summary-row .v{font-weight:600;text-align:right;overflow-wrap:anywhere}
+
+/* on-chain status hero: one headline + one next action */
+.hero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;border:1px solid var(--rule-strong);border-left:3px solid var(--accent);border-radius:var(--r);background:var(--paper);padding:16px 18px;margin-top:14px}
+.hero.pending{border-left-color:var(--warn);background:var(--warn-soft)}
+.hero.danger{border-left-color:var(--danger);background:var(--paper-2)}
+.hero-main{flex:1;min-width:240px}
+.hero-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hero-top h2{font-size:19px;line-height:26px}
+.hero-note{margin-top:6px;font-size:13px;line-height:20px;color:var(--ink-2);max-width:60ch}
+.hero-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+/* loaded-file bar (replaces the full drop zone once files are in) */
+.file-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.fb-main{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.fb-count{font-size:13px;font-weight:600}
+
+/* file cards (download + verification rows) */
+.file-list{display:grid;gap:10px;margin-top:12px}
+.file-card{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid var(--rule-strong);border-radius:var(--r);padding:12px 14px;background:var(--paper)}
+.file-card.primary{border-color:var(--accent);background:var(--accent-soft)}
+.fc-main{min-width:0}
+.fc-title{font-weight:600;font-size:13px;line-height:20px}
+.fc-meta{font-size:12px;line-height:18px;color:var(--ink-3);overflow-wrap:anywhere}
+
+/* a self-contained action: consequence text, inputs, one button, output */
+.action-card{border:1px solid var(--rule-strong);border-radius:var(--r);padding:16px 18px;background:var(--paper)}
+.action-card.danger{border-color:var(--warn-border);background:var(--warn-soft)}
+.action-card h3{font-size:15px;line-height:22px;margin-bottom:6px}
+.action-card .meta{max-width:66ch}
+.action-card .inline-status{margin:var(--sp-2) 0 0}
+
+/* progressive disclosure for the technical bits */
+.adv{border-top:1px solid var(--rule);margin-top:18px;padding-top:12px}
+.adv summary{cursor:pointer;font-size:12px;color:var(--ink-3);list-style:none;display:flex;justify-content:space-between;gap:12px}
+.adv summary::-webkit-details-marker{display:none}
+.adv summary::after{content:"+";font-weight:600}
+.adv[open] summary::after{content:"−"}
+.adv-body{margin-top:12px}
+
+/* share progress for combine/claim */
+.share-progress{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
+.share-dots{display:inline-flex;gap:4px}
+.share-dot{width:8px;height:8px;border-radius:50%;background:var(--rule-strong)}
+.share-dot.on{background:var(--accent)}
+
+/* ordered next-steps + plain hint lists */
+.steps-list{margin:8px 0 0;padding-left:20px;font-size:13px;line-height:21px;color:var(--ink-2)}
+.steps-list li+li{margin-top:4px}
+.hint-list{margin:8px 0 0;padding-left:20px;font-size:12px;line-height:19px}
+.hint-list li+li{margin-top:4px}
+
+/* inline checkbox (claim split) — the global input width:100% must not apply */
+.check-inline{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;margin:12px 0 14px;cursor:pointer}
+.check-inline+.hint{margin:-8px 0 14px}
+.check-inline input[type=checkbox]{width:16px;height:16px;min-height:0;padding:0;flex:none;accent-color:var(--accent)}
+
+/* manual funding track */
+.manual{margin-top:12px;border:1px solid var(--rule);border-radius:var(--r);padding:12px 14px;background:var(--paper-2)}
+.manual summary{cursor:pointer;font-size:13px;font-weight:500}
+.manual[open] summary{margin-bottom:6px}
+.manual-body{display:flex;flex-direction:column;gap:14px;margin-top:10px}
+.addr-box{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;margin-top:8px}
+.addr-main{flex:1;min-width:220px;display:flex;flex-direction:column;gap:8px}
+.addr-box .num{font-size:12px;line-height:18px;background:var(--paper);border:1px solid var(--rule);border-radius:var(--r);padding:10px;overflow-wrap:anywhere}
+.qr-img{width:112px;height:112px;flex:none;background:#fff;border:1px solid var(--rule-strong);border-radius:var(--r);padding:6px}
+
+/* step + work containers */
+.stage,.work{min-width:0}
+.step-head{margin-top:4px}
+
+@media(max-width:640px){
+  .shell,.shell-wide{padding:0 16px}
+  .page-head{padding:32px 0 22px}
+  .page-head h1{font-size:26px;line-height:32px}
+  .page-head.row-between{align-items:flex-start;flex-direction:column}
+  .trust-grid,.input-row,.options{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr}
+  .stat+.stat{padding-left:0;border-left:0;border-top:1px solid var(--rule)}
+  .trust-foot{align-items:flex-start}
+  .step{font-size:11px}
+  .pay-row{align-items:flex-start;flex-direction:column;gap:4px}
+  /* action rows: stack the field and button full-width in DOM order so they
+     don't get pulled apart by flex on narrow screens (buttons left-aligned). */
+  .action-row{flex-direction:column;align-items:stretch}
+  .action-row>.field{width:100%}
+  .action-row>.btn{align-self:flex-start}
+}
+
+@media(prefers-reduced-motion:reduce){
+  .btn{transition:none}
+}
+
+/* Language toggle + static bilingual pairs (i18n.ts keeps <html lang> in sync). */
+.lang-toggle{background:none;border:0;padding:0;font-weight:inherit}
+html[lang="zh"] .lang-en{display:none}
+html[lang="en"] .lang-zh{display:none}
+
+/* quiet mechanics line under the hero + contextual view switch */
+.trust-strip{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:var(--sp-2);font-size:12px;line-height:18px;color:var(--ink-3)}
+.trust-strip span+span::before{content:"·";margin-right:10px;color:var(--rule-strong)}
+.view-switch{display:inline-flex;align-items:center;gap:6px;font-size:12px;line-height:18px;color:var(--ink-2)}
+.view-switch.top{margin:18px 0 4px}
+.page-head .view-switch{margin-top:var(--sp-2)}
+.hero-head{padding-bottom:8px}
+
+/* textarea shares the input look */
+textarea{width:100%;min-height:64px;padding:10px 12px;border:1px solid var(--rule-strong);border-radius:var(--r);background:var(--paper);resize:vertical}
+textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
+
+/* state badges: cover both confirmation count and on-chain status */
+.badge{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:0 9px;border:1px solid var(--rule-strong);border-radius:var(--r);font-size:12px;line-height:17px;color:var(--ink-2);background:var(--paper);white-space:nowrap;font-variant-numeric:tabular-nums}
+.badge::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.badge-pending{background:var(--warn-soft);border-color:var(--warn-border);color:var(--warn)}
+.badge-progress{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.badge-confirmed,.badge-locked{background:var(--seal-soft);border-color:var(--seal-border);color:var(--seal-text)}
+.badge-matured{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+.badge-spent{background:var(--paper-2);border-color:var(--danger);color:var(--danger)}
+.badge-unknown{background:var(--paper-2);color:var(--ink-3)}
+
+/* loaded-file list + verification errors */
+.check-list{border-top:1px solid var(--rule)}
+.check-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule)}
+.check-row .fname{overflow-wrap:anywhere}
+.err-list{margin:8px 0 0;padding-left:20px;font-size:12px;line-height:18px}
+
+/* dropzone hover affordance + inner button look */
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop .btn{pointer-events:none}
+
+/* combine/claim rows: passphrase + address side by side */
+.claim-inputs{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1;min-width:260px}
+@media(max-width:640px){
+  .claim-inputs{grid-template-columns:1fr}
+  /* let the mechanics line wrap as plain items instead of starting a line with a dot */
+  .trust-strip{gap:4px 14px}
+  .trust-strip span+span::before{display:none}
+  .steps{gap:6px}
+  .step{font-size:11px;gap:5px}
+  .step .n{width:16px;height:16px;font-size:10px}
+  .hero{padding:14px}
+  .hero-actions{width:100%}
+  .hero-actions .btn{flex:1}
+  .summary-row{flex-wrap:wrap;gap:2px 12px}
+  .summary-row .v{text-align:left}
+  .file-card{align-items:flex-start}
+  .file-card>.btn{width:100%}
+  .action-card{padding:14px}
+  .addr-box .num{min-width:0;flex:1 1 100%}
+}
