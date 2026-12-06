@@ -210,7 +210,7 @@ const T = {
     },
     action: {
       broadcast: l('广播到期转账', 'Broadcast the maturity transfer'),
-      broadcastHint: l('这笔交易已签名，广播后钱会进入受益人地址。', 'This transaction is signed; broadcasting moves the funds to the beneficiary address.'),
+      broadcastHint: l('这笔交易已签名，广播无需口令；钱先到受益人地址，最后一步是领取到你自己的地址。', 'This transaction is already signed — broadcasting needs no passphrase. The funds reach the beneficiary address first; the final step is claiming them to an address you control.'),
       claim: l('去领取', 'Go to claim'),
       refresh: l('刷新状态', 'Refresh status'),
       notYet: l('还没到期，先不用操作。', 'Not mature yet — nothing to do for now.')
@@ -227,6 +227,7 @@ const T = {
       intro: l('口令只在本页解开分片。默认全部金额付到一个地址；勾选分账才平均分配。', 'Passphrases unseal the shares on this page only. By default the full amount goes to one address; splitting is opt-in.'),
       needMore: l('需要 {n} 份凭证才能领取（当前 {m} 份）。', 'Need {n} credentials to claim (have {m}).'),
       wait: l('到期后才能领取。', 'Claiming is available only after maturity.'),
+      notOnChain: l('先广播到期转账，上链后这里就能领取。', 'Broadcast the maturity transfer first — claiming unlocks here once it is on chain.'),
       share: l('第 {i} 份的口令', 'Passphrase for share {i}'),
       passPlaceholder: l('这份凭证的口令', 'This share’s passphrase'),
       addrLabel: l('领取地址（全部金额付到这里）', 'Claim address (the full amount goes here)'),
@@ -1598,7 +1599,11 @@ function openView (): HTMLElement {
       const one = first.scheme.threshold === 1
       const title = one ? t(doc.claim.titleOne) : t(doc.claim.title)
 
-      if (!matured) {
+      if (state.status === 'spent' || state.status === 'invalid') {
+        mount(claimHost)
+        return
+      }
+      if (!matured && state.status !== 'unbroadcast') {
         mount(claimHost, h('div', { class: 'action-card' },
           h('h3', { text: title }),
           h('p', { class: 'meta', text: t(doc.claim.wait) })))
@@ -1608,6 +1613,12 @@ function openView (): HTMLElement {
         mount(claimHost, h('div', { class: 'action-card' },
           h('h3', { text: title }),
           h('p', { class: 'meta', text: tf(doc.claim.needMore, { n: first.scheme.threshold, m: loadedCapsules.length }) })))
+        return
+      }
+      if (!matured) {
+        mount(claimHost, h('div', { class: 'action-card' },
+          h('h3', { text: title }),
+          h('p', { class: 'meta', text: t(doc.claim.notOnChain) })))
         return
       }
 

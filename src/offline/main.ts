@@ -443,7 +443,7 @@ function renderCapsule (): HTMLElement {
   const broadcastCard = h('div', { class: 'action-card mt-lg' },
     h('h3', { text: t(l('① 广播时间锁交易', '① Broadcast the timelock transaction')) }),
     h('p', { class: 'meta', text: t(matured
-      ? l('这笔交易已经签名。复制原文去任意钱包或区块浏览器广播；广播后钱会按约定进入受益人地址。', 'This transaction is already signed. Copy it into any wallet or block explorer to broadcast; the funds then move to the beneficiary address as arranged.')
+      ? l('这笔交易已经签名。复制原文去任意钱包或区块浏览器广播；广播后钱按约定先到受益人地址，领取到你自己的地址是下方第②步。', 'This transaction is already signed. Copy it into any wallet or block explorer to broadcast; the funds first move to the beneficiary address as arranged — step ② below claims them to your own address.')
       : l(`还没到解锁时间（${fmtLockTime(slot.lockTime)}）。到点后重开这个文件，就能复制原文去广播。`, `The unlock time (${fmtLockTime(slot.lockTime)}) has not arrived. Reopen this file after that time to copy the raw transaction and broadcast it.`)) }),
     matured
       ? h('details', { class: 'adv' },
