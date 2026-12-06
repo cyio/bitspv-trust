@@ -12,7 +12,7 @@ vi.stubGlobal('document', {
   documentElement: { lang: 'zh' },
   querySelectorAll: () => []
 })
-const { broadcast, STATUS_POLLS, WOC_SEGMENT } = await import('../src/client/api.ts')
+const { broadcast, chainTx, STATUS_POLLS, WOC_SEGMENT } = await import('../src/client/api.ts')
 const { DEFAULT_NETWORK, broadcasterBases } = await import('../src/shared/config.ts')
 
 afterEach(() => {
@@ -160,5 +160,38 @@ describe('broadcast 广播链', () => {
     expect(result.txid).toBe(LOCAL_TXID) // 本地算出的优先于广播器回报
     expect(result.status).toBe('pending')
     expect(polls).toBe(broadcasterBases(DEFAULT_NETWORK).length * STATUS_POLLS) // 每个 ARC 节点最多 3 次，1s 间隔
+  })
+})
+
+describe('chainTx 读取回退', () => {
+  it('主源 404 不短路：回退源 200（带 blockhash）=> found:true，走的是回退', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: string) => {
+      const url = String(input)
+      calls.push(url)
+      if (url.startsWith('https://bananablocks.com/')) return new Response('', { status: 404 })
+      return json({ txid: LOCAL_TXID, blockhash: 'b'.repeat(64), blocktime: 1_796_515_200 })
+    })
+
+    const result = await chainTx(LOCAL_TXID)
+
+    expect(result.found).toBe(true)
+    expect(result.blockhash).toBe('b'.repeat(64))
+    expect(result.confirmations).toBe(1) // 没有 confirmations 字段但有 blockhash，按 1 算
+    expect(calls[0]).toBe(`https://bananablocks.com/api/v1/tx/${LOCAL_TXID}`)
+    expect(calls[1]).toBe(`https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[DEFAULT_NETWORK]}/tx/${LOCAL_TXID}`)
+  })
+
+  it('两家都 404 => found:false（只有全部 provider 都说没有才算链上没有）', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: string) => {
+      calls.push(String(input))
+      return new Response('', { status: 404 })
+    })
+
+    const result = await chainTx(LOCAL_TXID)
+
+    expect(result).toEqual({ txid: LOCAL_TXID, found: false, confirmations: 0 })
+    expect(calls).toHaveLength(2) // 两家都问过
   })
 })

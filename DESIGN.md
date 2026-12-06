@@ -165,7 +165,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 - 拖入 `bitspv-trust-capsule/v1`：
   1. **本地验真**（`verifyCapsule`）：`lockTime` / `sequence` / `txid` / **输出脚本与 `beneficiaryAddress` 一致** / **satoshis 与声明一致** / `beneficiaryPubKey` 对应地址一致。
   2. **链上核验**（在线）：直连公开接口查 `sourceTxid` 与 `timelockTx.txid`，展示五态：🟡 待确认 / 🟢 已锁定生效（N 确认、未到期，倒计时）/ 🔵 已到期可落袋 / ⚪ 已到期但时间锁交易还没广播（先广播，上链后才能领取）/ 🔴 已失效（源 UTXO 已花 = 撤回或改期）。离线则如实提示「无法自动查链，请在区块浏览器核对」。
-  3. **领取**：到期、时间锁交易已上链且凭证份数齐备后才输入各份口令 → `combineCapsules` 在内存还原 `kBen` → 填领取地址与**手续费（即播，默认按当前费率动态估算，可调）** → `buildSpendTx`（输出总额 = 时间锁输出 - 手续费）→ 在线一键广播 / 离线展示原文。未到期只提示等到期；份数不齐直接提示还缺几份；已到期但未广播则只提示先广播；凭证已失效（撤回或改期）不渲染领取卡。**默认全部金额付到一个地址**；勾选「平均分到多个地址」才按份平分（避免多份凭证被静默拆成多笔）。
+  3. **领取**：到期、时间锁交易已上链且**获得首个确认**（0 确认时不放表单——父交易可能只在个别节点内存池，提交会得到 "Missing inputs"）、凭证份数齐备后才输入各份口令 → `combineCapsules` 在内存还原 `kBen` → 填领取地址与**手续费（即播，默认按当前费率动态估算，可调）** → `buildSpendTx`（输出总额 = 时间锁输出 - 手续费）→ 在线一键广播 / 离线展示原文。未到期只提示等到期；份数不齐直接提示还缺几份；已到期但未广播则只提示先广播；凭证已失效（撤回或改期）不渲染领取卡。**默认全部金额付到一个地址**；勾选「平均分到多个地址」才按份平分（避免多份凭证被静默拆成多笔）。
   4. **自助广播出口**：每笔 `rawTxHex` 旁都有「复制原文」按钮 + 「可粘贴到任意区块浏览器/钱包广播」说明；广播失败不谎称成功，直接引导复制。广播结果分三档（`seen` / `mined` / `pending`）：只有链上查证通过才显示成功，`pending` 如实显示「已提交，待网络确认」。ARC 明确 `REJECTED` / `DOUBLE_SPEND_ATTEMPTED` 时直接报错，不重试。资金安全不受影响，共识层 `IsFinal` 保证未到期交易挖不出来（两次实测均未入索引未上链）。
   - UI 是状态驱动的工作台：顶部一张状态卡（徽章 + 一句话结论 + 下一步动作 + 倒计时），下面是摘要、已载入文件、领取/广播与「技术信息」折叠区。载入文件后大拖拽区收成一条紧凑栏，不再占首屏。
 - 拖入 `bitspv-trust-manager/v1`：
@@ -216,7 +216,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 
 | 用途 | 请求 | 响应 | Provider |
 |---|---|---|---|
-| 查确认 | `GET {base}/tx/{txid}` · `accept: application/json` | `{ blockhash?, blocktime?, confirmations }`；404 = `{found:false}` | BananaBlocks → WhatsOnChain 回退 |
+| 查确认 | `GET {base}/tx/{txid}` · `accept: application/json` | `{ blockhash?, blocktime?, confirmations }`；404 = **该 provider 视角没有**（不短路，继续问下一家；两家都说没有才 `{found:false}`） | BananaBlocks → WhatsOnChain 回退 |
 | 查原文 | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | 纯 hex 文本（trim、偶数校验、转小写） | BananaBlocks → WhatsOnChain 回退 |
 | 广播（ARC） | `POST {arc}/tx` · `text/plain` 体为 `efHex` | `{ txid, txStatus, merklePath? }` | ARC 公开节点（主网 us-1 → eu-1；测试网 v2 us-1） |
 | 广播状态 | `GET {arc}/tx/{txid}` · `accept: application/json` | `{ txStatus, merklePath? }` | 同一个 ARC 节点 |
@@ -224,6 +224,8 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 
 - primary(main) = `https://bananablocks.com/api/v1`，primary(test) = `https://test.bananablocks.com/api/v1`；BananaBlocks 走 Cloudflare、提供 WOC 兼容镜像、没有免费层紧限流。
 - fallback(main) = `https://api.whatsonchain.com/v1/bsv/main`，fallback(test) = `https://api.whatsonchain.com/v1/bsv/test`（免费层限流紧，实测会 429，故降为兜底）。
+- **404 不短路**：主源（BananaBlocks）404 只说明「这家视角暂时没有」，`chainTx` 会继续问下一家；两家都 404 才返回 `found:false`，一家 404 + 一家硬失败则抛 `ERR_CHAIN_UNAVAILABLE`（不断言未广播）。广播的 raw hex 落在 WhatsOnChain，索引器之间可见性有先后，读取必须允许跨家回退。
+- **广播与读取无法同源**：raw hex 走 WhatsOnChain `POST /tx/raw`，BRC-30 扩展格式（EF）走 ARC。BananaBlocks 没有公共广播 API（实测 `POST /api/v1/tx` → 404、`POST /api/v1/tx/raw` → 405 仅 GET、`POST /api/v1/broadcast` → 404），所以广播后的可见性只能靠读取侧回退兜住。
 - ARC base 由 `src/shared/config.ts` 的 `broadcasterBases(network)` 给出，是部署配置而非逻辑分支；没有 `efHex` 的老文件直接跳过 ARC。
 - 广播判定顺序：ARC 提交 + 最多 3 次状态轮询 → WhatsOnChain 回落 → `chainTx` 链上查证。**202/200 只算「已提交」**，`ok: true` 的 `status` 由链上查询决定（`seen` / `mined` / `pending`）。
 - CORS 已实测：`access-control-allow-origin: *`，广播端点允许 POST + Content-Type。

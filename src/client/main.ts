@@ -228,6 +228,7 @@ const T = {
       needMore: l('需要 {n} 份凭证才能领取（当前 {m} 份）。', 'Need {n} credentials to claim (have {m}).'),
       wait: l('到期后才能领取。', 'Claiming is available only after maturity.'),
       notOnChain: l('先广播到期转账，上链后这里就能领取。', 'Broadcast the maturity transfer first — claiming unlocks here once it is on chain.'),
+      confirmWait: l('时间锁交易已进入内存池，等它拿到首个确认（通常十几分钟内）后这里就能领取。', 'The timelock transaction is in the mempool — claiming unlocks once it gets its first confirmation, usually within ~15 minutes.'),
       share: l('第 {i} 份的口令', 'Passphrase for share {i}'),
       passPlaceholder: l('这份凭证的口令', 'This share’s passphrase'),
       addrLabel: l('领取地址（全部金额付到这里）', 'Claim address (the full amount goes here)'),
@@ -1619,6 +1620,14 @@ function openView (): HTMLElement {
         mount(claimHost, h('div', { class: 'action-card' },
           h('h3', { text: title }),
           h('p', { class: 'meta', text: t(doc.claim.notOnChain) })))
+        return
+      }
+      // 0 确认时不放表单：领取交易花的是时间锁交易的输出，父交易此刻可能只
+      // 在个别节点的内存池里，提交会得到 "Missing inputs"。等首个确认再领。
+      if ((state.confirmations ?? 0) < 1) {
+        mount(claimHost, h('div', { class: 'action-card' },
+          h('h3', { text: title }),
+          h('p', { class: 'meta', text: t(doc.claim.confirmWait) })))
         return
       }
 

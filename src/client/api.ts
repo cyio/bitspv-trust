@@ -121,14 +121,21 @@ export interface ChainTxResponse {
   blocktime?: number
 }
 
-/** 查确认数：依次尝试两个 provider；404 表示链上还没有这笔交易。 */
+/**
+ * 查确认数：依次尝试两个 provider。
+ *
+ * 404 是「该 provider 的视角里没有」，不是「链上没有」——广播（raw hex）走
+ * WhatsOnChain，某家索引器可能先看到；只有全部 provider 都说没有才算 found:false。
+ * 一家 404、另一家硬失败时抛 ERR_CHAIN_UNAVAILABLE，不做「未广播」的断言。
+ */
 export async function chainTx (txid: string): Promise<ChainTxResponse> {
+  let sawNotFound = false
   for (const base of baseUrls(DEFAULT_NETWORK)) {
     try {
       const response = await fetchWithTimeout(`${base}/tx/${encodeURIComponent(txid)}`, {
         headers: { accept: 'application/json' }
       })
-      if (response.status === 404) return { txid, found: false, confirmations: 0 }
+      if (response.status === 404) { sawNotFound = true; continue }
       if (!response.ok) continue
       const record = await response.json() as Record<string, unknown>
       const blockhash = firstString(record, ['blockhash', 'blockHash'])
@@ -146,6 +153,7 @@ export async function chainTx (txid: string): Promise<ChainTxResponse> {
       // 当前 provider 失败，试下一个。
     }
   }
+  if (sawNotFound) return { txid, found: false, confirmations: 0 }
   throw new ApiError('ERR_CHAIN_UNAVAILABLE', MSG_UNAVAILABLE(), 0)
 }
 
