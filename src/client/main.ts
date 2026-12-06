@@ -132,9 +132,11 @@ const T = {
     /* step 4 */
     doneTitle: l('文件已生成', 'Files generated'),
     doneBody: l(
-      '两份文件已生成。请逐个点击下载，两份都拿到之前不要关闭本页。先等至少 1 个确认，再把凭证交出去。',
-      'Both files are ready. Click each one to download — keep this page open until you have both. Wait for at least 1 confirmation before handing out credentials.'
+      '两份文件已生成。请逐个点击下载，两份都拿到之前不要关闭本页。',
+      'Both files are ready. Click each one to download — keep this page open until you have both.'
     ),
+    doneWait: l('先等至少 1 个确认，再把凭证交出去。', 'Wait for at least 1 confirmation before handing out credentials.'),
+    doneReady: l('入金已有确认，凭证可以交出去了。', 'The funding is confirmed — the credential is safe to hand out now.'),
     confirmPrefix: l('入金确认：', 'Funding confirmations:'),
     filesTitle: l('下载文件', 'Download the files'),
     shareFile: l('第 {i} 份凭证', 'Credential {i}'),
@@ -1174,7 +1176,8 @@ function newView (): HTMLElement {
 
   /* --------------------------------------------------------------- done ---- */
 
-  function startPolling (sourceTxid: string, badge: HTMLElement): void {
+  function startPolling (sourceTxid: string, badge: HTMLElement, waitNote: HTMLElement): void {
+    let flipped = false
     const poll = async (): Promise<void> => {
       try {
         const info = await chainTx(sourceTxid) as unknown as { confirmations?: number } | null
@@ -1182,6 +1185,12 @@ function newView (): HTMLElement {
         const badgeInfo = confirmBadge(count)
         badge.textContent = t(badgeInfo.pair)
         badge.className = `badge badge-${badgeInfo.cls}`
+        // The advisory loop closes once: the wait instruction visibly ends when the
+        // first confirmation arrives. Later polls only keep the badge fresh.
+        if (!flipped && count >= 1) {
+          flipped = true
+          waitNote.textContent = t(doc.doneReady)
+        }
       } catch { /* keep the last known state */ }
     }
     stopConfirmPolling()
@@ -1201,6 +1210,8 @@ function newView (): HTMLElement {
     }
     const plan = schemeOf(snapshot.scheme)
     const badge = h('span', { class: 'badge badge-pending', text: t(confirmBadge(0).pair) })
+    /** The wait instruction is its own node so the poll can end it with a green light. */
+    const waitNote = h('span', { text: t(doc.doneWait) })
 
     const files = h('div', { class: 'file-list' },
       ...snapshot.capsules.map((capsule, index) => h('div', { class: 'file-card' },
@@ -1220,7 +1231,7 @@ function newView (): HTMLElement {
 
     const body = h('div', null,
       h('div', { class: 'callout seal' },
-        h('strong', { text: t(doc.doneTitle) }), ` ${t(doc.doneBody)}`),
+        h('strong', { text: t(doc.doneTitle) }), ` ${t(doc.doneBody)} `, waitNote),
       h('div', { class: 'row mt-md' },
         h('span', { class: 'label', text: t(doc.confirmPrefix) }), badge),
       h('div', { class: 'mt-lg' }, sectionBar(t(doc.filesTitle)), files),
@@ -1250,7 +1261,7 @@ function newView (): HTMLElement {
           }
         })))
 
-    startPolling(snapshot.sourceTxid, badge)
+    startPolling(snapshot.sourceTxid, badge, waitNote)
     return body
   }
 
