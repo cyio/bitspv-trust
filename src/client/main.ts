@@ -31,7 +31,7 @@ import {
   DEFAULT_FEE_SATS, validateFeeSats
 } from '../shared/manage.ts'
 import { createOnlineChainReader } from './chain-reader.ts'
-import { health, chainTx, broadcast, sourceTx, fetchFeeRateSatsPerKb, type FeeRateResult } from './api.ts'
+import { health, chainTx, broadcast, sourceTx, fetchFeeRateSatsPerKb, chainMTP, guardBroadcastByMtp, type FeeRateResult } from './api.ts'
 import { payToAddress, ensureFunding, type FundingResult } from './wallet.ts'
 import { addressQrDataUrl } from './qr.ts'
 
@@ -560,9 +560,10 @@ function confirmBadge (confirmations: number): { pair: L, cls: string } {
   return { pair: l(`${confirmations} 确认`, `${confirmations} confirmation${confirmations === 1 ? '' : 's'}`), cls: 'progress' }
 }
 
-/** "还剩 327 天" — the unlock date in human terms. */
-function countdownText (lockTime: number): string {
-  const diff = lockTime - Math.floor(Date.now() / 1000)
+/** "还剩 327 天" — the unlock date in human terms. `now` lets callers align to the
+ *  consensus clock (MTP) so the countdown and the chain state share one time source. */
+function countdownText (lockTime: number, now: number = Math.floor(Date.now() / 1000)): string {
+  const diff = lockTime - now
   if (diff <= 0) return t(l('已到解锁时间', 'Unlock time has passed'))
   const days = Math.floor(diff / 86_400)
   const hours = Math.floor((diff % 86_400) / 3_600)
@@ -1495,6 +1496,12 @@ function openView (): HTMLElement {
       ? { status: 'unknown' }
       : { status: 'invalid' }
 
+    /** 本次链读取对齐的时钟：拿到 MTP 时状态与倒计时都用它，保证同源；否则本机时钟。 */
+    let alignedNow: number | null = null
+    function currentNow (): number {
+      return alignedNow ?? Math.floor(Date.now() / 1000)
+    }
+
     const files = h('div', { class: 'file-list' },
       ...loadedCapsules.map(item => h('div', { class: 'file-card' },
         h('div', { class: 'fc-main' },
@@ -1520,11 +1527,14 @@ function openView (): HTMLElement {
         class: `share-dot${index < loadedCapsules.length ? ' on' : ''}`
       })))
 
-    const summary = h('div', { class: 'summary' },
-      sumRow(t(doc.titleLabel), first.title),
-      sumRow(t(doc.amountLabel), fmtBsv(slot.satoshis)),
-      sumRow(t(doc.dateLabel), `${fmtLockTime(slot.lockTime)} · ${countdownText(slot.lockTime)}`),
-      sumRow(t(doc.schemeLabel), `${schemeName(first.scheme.kind)} · ${first.scheme.threshold}-of-${first.scheme.totalShares}`))
+    const summaryHost = h('div', { class: 'summary' })
+    function renderSummary (): void {
+      mount(summaryHost,
+        sumRow(t(doc.titleLabel), first.title),
+        sumRow(t(doc.amountLabel), fmtBsv(slot.satoshis)),
+        sumRow(t(doc.dateLabel), `${fmtLockTime(slot.lockTime)} · ${countdownText(slot.lockTime, currentNow())}`),
+        sumRow(t(doc.schemeLabel), `${schemeName(first.scheme.kind)} · ${first.scheme.threshold}-of-${first.scheme.totalShares}`))
+    }
 
     const advanced = h('details', { class: 'adv' },
       h('summary', { text: t(doc.advanced) }),
@@ -1535,19 +1545,23 @@ function openView (): HTMLElement {
         kv(t(doc.sourceLabel), shortHex(slot.timelockTx.sourceTxid))))
 
     async function refreshChain (): Promise<void> {
+      // 先取共识时钟（MTP）：到期判定与倒计时都用同一 effective now，状态与数字同源。
+      const mtp = await chainMTP(DEFAULT_NETWORK)
+      alignedNow = mtp ?? null
       try {
-        state = await readOnChain(first, reader) as unknown as ChainState
+        state = await readOnChain(first, reader, alignedNow != null ? { now: alignedNow } : undefined) as unknown as ChainState
       } catch {
         state = { status: 'unknown' }
       }
       renderHero()
       renderClaim()
+      renderSummary()
     }
 
     function renderHero (): void {
       const info = chainBadge(state)
       const headline = state.status === 'locked'
-        ? `${t(doc.chain.locked)} · ${countdownText(slot.lockTime)}`
+        ? `${t(doc.chain.locked)} · ${countdownText(slot.lockTime, currentNow())}`
         : t(chainHeadline(state))
       const note = t(chainNote(state))
       const actions = h('div', { class: 'hero-actions' })
@@ -1565,6 +1579,12 @@ function openView (): HTMLElement {
               void (async () => {
                 try {
                   setStatus(heroStatus, t(doc.broadcast.running))
+                  // 共识时钟（MTP）预检：还没越过解锁时刻就如实提示，不发广播请求。
+                  const guard = await guardBroadcastByMtp(slot.lockTime)
+                  if (guard.blocked) {
+                    setStatus(heroStatus, guard.message ?? t(BROADCAST_COPY.notFinal), 'warn')
+                    return
+                  }
                   const result = await broadcast(slot.timelockTx.rawTxHex, slot.timelockTx.efHex)
                   showBroadcast(result, slot.timelockTx.txid, heroStatus, doc.broadcast.done)
                   if (result?.ok === true) void refreshChain()
@@ -1770,7 +1790,7 @@ function openView (): HTMLElement {
             : tf(doc.claim.needMore, { n: first.scheme.threshold, m: loadedCapsules.length })
         })),
       heroHost,
-      h('div', { class: 'mt-lg' }, summary),
+      h('div', { class: 'mt-lg' }, summaryHost),
       files,
       h('div', { class: 'mt-lg' }, claimHost),
       advanced,
@@ -1783,6 +1803,7 @@ function openView (): HTMLElement {
 
     renderHero()
     renderClaim()
+    renderSummary()
     void refreshChain()
     return host
   }

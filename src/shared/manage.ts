@@ -85,9 +85,14 @@ export interface OnChainState {
  * 已到期且时间锁交易上链 → matured；已到期但时间锁交易不在链上 → 再查入金输出：
  * 确认已花 → spent（撤回/改期）；仍在/查不到 → unbroadcast（还没人广播，
  * 钱大概率还在保管地址，需复制原文自行广播）。绝不把「没广播」误报成「失效」。
- * 到期判断用本机时钟近似链上 MTP；ChainReader 接口不含 MTP，离线页亦无法精确对齐。
+ * 到期判断的时钟由调用方注入（`opts.now`，在线传入共识时钟 MTP），缺省回退本机时钟；
+ * 共享代码保持网络纯净，不自己取 MTP。
  */
-export async function readOnChain (capsule: Capsule, reader: ChainReader): Promise<OnChainState> {
+export async function readOnChain (
+  capsule: Capsule,
+  reader: ChainReader,
+  opts?: { now?: number }
+): Promise<OnChainState> {
   if (capsule.slots.length > 1) throw new Error('v1 只支持单期：slots 长度不能超过 1')
   const slot = capsule.slots[0]
   if (slot == null) {
@@ -112,7 +117,7 @@ export async function readOnChain (capsule: Capsule, reader: ChainReader): Promi
     return { status: 'matured', confirmations: timelock.confirmations, sourceTxid, timelockTxid, note: '时间锁交易已上链，可以领取' }
   }
 
-  const now = Math.floor(Date.now() / 1000)
+  const now = opts?.now ?? Math.floor(Date.now() / 1000)
   if (now < slot.lockTime) {
     const days = Math.ceil((slot.lockTime - now) / 86_400)
     return { status: 'locked', confirmations: source.confirmations, sourceTxid, timelockTxid, note: `已锁定生效，距解锁约 ${days} 天` }

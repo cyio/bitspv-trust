@@ -280,6 +280,31 @@ describe('readOnChain 各状态（2-of-2 全覆盖）', () => {
   })
 })
 
+describe('readOnChain 注入时钟（MTP 对齐）', () => {
+  it('注入的 now 未到解锁 → locked（即使本机时钟已过）', async () => {
+    const { capsules } = await fixture()
+    // lockTime 在 2001，本机时钟早已越过；注入更早的 now 应判为未到期。
+    const past = { ...capsules[0]!, slots: [{ ...capsules[0]!.slots[0]!, lockTime: PAST_LOCK }] }
+    const state = await readOnChain(
+      past,
+      readerFor(past, { found: true, confirmations: 6 }, { found: false, confirmations: 0 }),
+      { now: PAST_LOCK - 100 }
+    )
+    expect(state.status).toBe('locked')
+  })
+
+  it('注入的 now 已过解锁 → 不因本机时钟更早而提前 locked', async () => {
+    const { capsules } = await fixture()
+    // lockTime 在 2030，本机时钟（2026）尚未到；注入已过的 now 应进入到期判定。
+    const state = await readOnChain(
+      capsules[0]!,
+      readerFor(capsules[0]!, { found: true, confirmations: 6 }, { found: false, confirmations: 0 }, false),
+      { now: OLD_LOCK + 100 }
+    )
+    expect(state.status).toBe('unbroadcast')
+  })
+})
+
 describe('readOnChain 代表态（1-of-1 / 2-of-3，避免用例爆炸）', () => {
   for (const scheme of ['1-of-1', '2-of-3'] as SchemeKind[]) {
     it(`${scheme}：locked 与 matured 两个代表态`, async () => {
