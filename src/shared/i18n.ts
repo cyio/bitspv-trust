@@ -104,7 +104,12 @@ export const BROADCAST_COPY = {
     'The broadcaster reported a double-spend attempt'
   ),
   /** 所有广播路径都不可用，且链上查不到。 */
-  failed: l('广播失败，请稍后再试', 'Broadcast failed — please try again')
+  failed: l('广播失败，请稍后再试', 'Broadcast failed — please try again'),
+  /** 共识时钟（MTP）还没越过 nLockTime：交易有效，稍后重试即可。 */
+  notFinal: l(
+    '共识时钟（MTP）还没越过解锁时刻——通常再等几分钟到两小时。交易本身有效，稍后重试即可。',
+    'The consensus clock (MTP) has not passed the unlock time yet — usually a few minutes to a couple of hours. The transaction is valid; retry a bit later.'
+  )
 }
 
 /** core 的 digest 错误串统一带小写 `digest`，供 UI 识别并替换为本地化文案。 */

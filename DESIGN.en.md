@@ -15,7 +15,7 @@
 | State source | Browser + R2 drafts/capsules/Seal | **Only the two types of files local to the user** |
 | Login | Wallet signature → Session Cookie + CSRF | **No login, no account, no Session** |
 | Server side | Worker + R2 drafts/capsules/Seal + DO + Cron proxy broadcast | **No server-side code, no server-side state, no proxy broadcast** |
-| On-chain read/write | Own Worker proxying public interfaces | **Browser connects directly to public free interfaces** (read-only BananaBlocks / WhatsOnChain; broadcast ARC → WhatsOnChain fallback; fee rate primary source BananaBlocks policy) |
+| On-chain read/write | Own Worker proxying public interfaces | **Browser connects directly to public free interfaces** (read-only BananaBlocks / WhatsOnChain; broadcast ARC (EF) → BananaBlocks `/tx/broadcast` (ARC relay) → WhatsOnChain fallback; fee rate primary source BananaBlocks policy) |
 | Broadcast responsibility | Platform Watchtower proxy broadcast on expiry | **Whoever benefits broadcasts**: the beneficiary clicks a button on the page, or copies `rawTxHex` to broadcast through any channel |
 | Creation flow | Pay → wait for 6 confirmations (~1h) → return to generate capsule | **Payment returns raw bytes → generate and download all files locally on the spot (seconds)** |
 | Network switching | `'testnet'` hardcoded in scattered places in the client | Online uses the deployment config `DEFAULT_NETWORK`; offline adapts automatically by address prefix |
@@ -55,7 +55,7 @@ In one sentence: **With no server side to disappear, the files truly belong to t
        │  GET  /tx/:txid          → confirmations      │
        │  GET  /tx/:txid/hex      → raw transaction     │
        │  Fee: Banana policy → broadcaster policy → static│
-       │  Broadcast: ARC (EF preferred) → WhatsOnChain fallback│
+       │  Broadcast: ARC(EF) → Banana relay → WOC fallback│
        │  POST /tx (ARC) / POST /tx/raw (WOC)   │
        └───────────────────────────────────────┘
                          ▲
@@ -125,6 +125,7 @@ This implementation uses transaction-level primitives instead:
 
 - The timelock transaction's `nLockTime` is set to the unlock time, and each input's `nSequence` is set to `1` (`< 0xFFFFFFFF`, explicitly enabling `nLockTime`).
 - Nodes judge by `IsFinalTx`: a transaction before median-time-past is non-final, **cannot be mined**, and public broadcasters will not cache it long-term. After maturity, the same signed bytes can go on-chain directly.
+- **The local clock is only an approximation**: maturity on the page is `Date.now() >= lockTime`, while consensus finality uses median-time-past — MTP may still trail by minutes up to two hours after the unlock moment. Inside that window nodes reject the broadcast with `nLockTime is in the future` / `median-time-past`; the UI maps it to an explicit "retry a bit later" message (`ERR_TX_NOT_FINAL`) instead of treating the transaction as invalid.
 - Revoke/reschedule uses a transaction with `nSequence = 0xFFFFFFFF` to spend the original UTXO, requiring no platform co-signing key.
 - The receiving address remains standard P2PKH, so any wallet or exchange can fund it directly, and no extra script structure is exposed on-chain.
 
@@ -151,7 +152,7 @@ Testnet smoke testing has verified this semantics: the immature transaction was 
    - Primary track: BRC-100 `createAction` pays `sats` to `holdingAddress`; `normalizePayResult` normalizes three shapes (rawTx / AtomicBEEF / txid fallback) to obtain `rawSourceHex`.
    - Backup track (collapsible item): first download the management file as a fallback → show the address QR code → after the user scans and transfers, paste the `txid` or have the page query the public interface directly for the raw bytes to obtain `rawSourceHex`.
    - `inspectTx(rawSourceHex)` finds the vout whose output script == `new P2PKH().lock(holdingAddress).toHex()` and takes its sats as the lockable amount.
-5. **Fallback broadcast**: `broadcast()` first hands `rawSourceHex` to ARC (skipped if there is no EF), and on failure connects directly to WhatsOnChain `POST /tx/raw` (in case the wallet itself did not broadcast); failure does not block, and the page guides the user to copy the raw bytes and broadcast themselves.
+5. **Fallback broadcast**: `broadcast()` first hands `rawSourceHex` to ARC (skipped if there is no EF), then to BananaBlocks `POST /tx/broadcast` (ARC relay, same family as the read primary, so the first status check after broadcast sees it), and finally connects directly to WhatsOnChain `POST /tx/raw` (in case the wallet itself did not broadcast); failure does not block, and the page guides the user to copy the raw bytes and broadcast themselves.
 6. **Sign `TX_lock` locally**: `buildTimelockTx({ holdingKey, sourceTxHex, sourceVout, satoshis, beneficiaryAddress, lockTime, sequence: 1, fee: feeSats })` → `rawTxHex`, `txid`. `feeSats` defaults to 500 when omitted; at creation, `satoshis - feeSats >= 546` is checked (P2PKH dust floor, see §4.4).
 7. **Generate all files locally and download them one by one**:
    - N capsules (`share-1..N`, each with `encryptedShare: sealed[i]`)
@@ -220,16 +221,18 @@ Classified by "when the broadcast happens", not by transaction name:
 | Check raw bytes | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | plain hex text (trim, even-length check, lowercase conversion) | BananaBlocks → WhatsOnChain fallback |
 | Broadcast (ARC) | `POST {arc}/tx` · `text/plain` body is `efHex` | `{ txid, txStatus, merklePath? }` | ARC public nodes (mainnet us-1 → eu-1; testnet v2 us-1) |
 | Broadcast status | `GET {arc}/tx/{txid}` · `accept: application/json` | `{ txStatus, merklePath? }` | the same ARC node |
-| Broadcast (fallback) | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }` | WhatsOnChain (on failure, guide the user to copy the raw bytes for external broadcast) |
+| Broadcast (relay) | `POST {base}/tx/broadcast` · `{"rawtx": rawTxHex}` | `{ txStatus, accepted, txid?, merklePath? }`; only 200 + `accepted:true` counts as submitted, QUEUED is still pending; 502/503 is a relay-side problem, not a verdict on the transaction | BananaBlocks (ARC relay) |
+| Broadcast (fallback) | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }`; a 400 verdict (e.g. "Missing inputs") is folded into the error message | WhatsOnChain (on failure, guide the user to copy the raw bytes for external broadcast) |
 
 - primary(main) = `https://bananablocks.com/api/v1`, primary(test) = `https://test.bananablocks.com/api/v1`; BananaBlocks runs on Cloudflare, offers a WOC-compatible mirror, and has none of the free-tier rate limits.
 - fallback(main) = `https://api.whatsonchain.com/v1/bsv/main`, fallback(test) = `https://api.whatsonchain.com/v1/bsv/test` (tight free-tier rate limits, 429 observed in testing, hence demoted to the last resort).
 - **404 does not short-circuit**: a 404 from the primary (BananaBlocks) only means "this provider's view does not have it yet"; `chainTx` keeps asking the next provider. Only when both return 404 does it return `found:false`; a 404 from one plus a hard failure from the other raises `ERR_CHAIN_UNAVAILABLE` (no claim of "not broadcast"). Raw-hex broadcasts land on WhatsOnChain and indexers see transactions at different times, so reads must be allowed to fall through across providers.
-- **Broadcast and read cannot share a provider**: raw hex goes to WhatsOnChain `POST /tx/raw`, BRC-30 extended format (EF) goes to ARC. BananaBlocks has no public broadcast API (measured: `POST /api/v1/tx` → 404, `POST /api/v1/tx/raw` → 405 GET-only, `POST /api/v1/broadcast` → 404), so post-broadcast visibility can only be covered by the read-side fallback.
+- **Broadcast order**: BRC-30 extended format (EF) goes to ARC `POST /tx`; raw hex first goes to BananaBlocks `POST /tx/broadcast` (ARC relay — its backend fills in source info from its own index before handing the transaction to ARC), then falls back to WhatsOnChain `POST /tx/raw`. Banana is the same family as the read primary, so the first status query after broadcast sees it — that is the key to "broadcast and query agree". Probe the API from the official docs: `POST /tx`, `/tx/raw` and `/broadcast` are not broadcast endpoints.
+- **MTP trails the local clock**: maturity is judged by the local clock (`Date.now() >= lockTime`), but consensus finality uses median-time-past. After the unlock moment MTP may lag by minutes up to two hours, and inside that window nodes reject the broadcast with `nLockTime is in the future` / `median-time-past`. The UI maps that rejection to an explicit "retry a bit later" message (`ERR_TX_NOT_FINAL`) instead of treating the transaction as invalid; in the same window the lock never enters any real node's mempool, so the claim reports "Missing inputs" — hence the claim form waits for the lock's first confirmation.
 - The ARC base is given by `broadcasterBases(network)` in `src/shared/config.ts` and is a deployment config rather than a logic branch; old files without `efHex` skip ARC directly.
-- Broadcast determination order: ARC submission + up to 3 status polls → WhatsOnChain fallback → `chainTx` on-chain verification. **202/200 counts only as "submitted"**, and the `status` of `ok: true` is determined by the on-chain query (`seen` / `mined` / `pending`).
+- Broadcast determination order: ARC submission + up to 3 status polls → Banana relay (`accepted`) → WhatsOnChain fallback → `chainTx` on-chain verification. **202/200 counts only as "submitted"** (including Banana 200 + QUEUED), and the `status` of `ok: true` is determined by the on-chain query (`seen` / `mined` / `pending`).
 - CORS has been tested: `access-control-allow-origin: *`, and the broadcast endpoints allow POST + Content-Type.
-- All requests use `credentials:'omit'` + `AbortSignal.timeout` for timeout; errors are unified as `ApiError` (`ERR_CHAIN_UNAVAILABLE` / `ERR_TX_NOT_FOUND` / `ERR_BROADCAST_FAILED` / `ERR_TX_REJECTED`).
+- All requests use `credentials:'omit'` + `AbortSignal.timeout` for timeout; errors are unified as `ApiError` (`ERR_CHAIN_UNAVAILABLE` / `ERR_TX_NOT_FOUND` / `ERR_BROADCAST_FAILED` / `ERR_TX_REJECTED` / `ERR_TX_NOT_FINAL`).
 - **No own endpoints at all**: no `/api/*`, no Cookie, CSRF, Session, trusting parameters, and no server-side persistence.
 
 ---
@@ -241,7 +244,7 @@ Classified by "when the broadcast happens", not by transaction name:
 3. **No promise of proxy broadcast or reminders**: the product copy does not say "automatic arrival of funds" or "maturity reminders". The only reliable broadcaster across ten years is the interested party themselves + the public on-chain interfaces.
 4. **Honesty about failure**: when a broadcast is unsuccessful, report it truthfully and immediately provide a "Copy raw bytes" exit and public block explorer links; do not falsely claim it was submitted. `202` / `200` mean only "submitted"; success is shown only when `chainTx` verification passes.
 5. **No need to block premature broadcast**: nodes return `bad-txns-nonfinal` for transactions before MTP and reject them themselves; it is enough for the page button to be disabled with a hint based on `lockTime`, and no server-side 425 gate is needed.
-6. **The broadcast path is an optional enhancement**: ARC requires the BRC-30 extended format (`efHex`). Old files without that field go directly to WhatsOnChain with no functional degradation; any retry sends the same bytes and never rebuilds the transaction from inputs.
+6. **The broadcast path is an optional enhancement**: ARC requires the BRC-30 extended format (`efHex`). Old files without that field go directly to the Banana relay → WhatsOnChain with no functional degradation; any retry sends the same bytes and never rebuilds the transaction from inputs.
 
 ---
 

@@ -2,8 +2,9 @@
  * 直连公开区块链接口（本实例没有自己的 Worker）。
  *
  * 链上只读走公开 provider 回退（BananaBlocks → WhatsOnChain）。
- * 广播先试网络对应的公开 ARC 节点（POST /tx + 轮询 GET /tx/{txid}），失败再回落
- * WhatsOnChain POST /tx/raw；最终以 chainTx 查询为唯一真相，202/200 只算「已提交」。
+ * 广播先试网络对应的公开 ARC 节点（POST /tx + 轮询 GET /tx/{txid}），失败再经
+ * BananaBlocks ARC 中继（POST /tx/broadcast），最后回落 WhatsOnChain POST /tx/raw；
+ * 最终以 chainTx 查询为唯一真相，202/200 只算「已提交」。
  * 全部请求 credentials: 'omit'、带超时，错误统一成 ApiError。网络由部署配置
  * src/shared/config.ts 的 DEFAULT_NETWORK 决定。
  *
@@ -77,6 +78,17 @@ async function jsonRecord (response: Response): Promise<Record<string, unknown>>
       return parsed as Record<string, unknown>
     }
   } catch { /* 空体 / 非 JSON */ }
+  return {}
+}
+
+/** 已读成 text 的响应体：尽量还原成对象，非 JSON / 空体返回空对象。 */
+function recordOf (text: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch { /* 非 JSON */ }
   return {}
 }
 
@@ -252,7 +264,18 @@ function terminalArcError (status: string): ApiError {
 }
 
 function isTerminalError (err: unknown): boolean {
-  return err instanceof ApiError && err.code === 'ERR_TX_REJECTED'
+  return err instanceof ApiError && (err.code === 'ERR_TX_REJECTED' || err.code === 'ERR_TX_NOT_FINAL')
+}
+
+/**
+ * 共识时钟（MTP）拒绝：本机时钟已过 nLockTime，但链的 median-time-past 还没追上来，
+ * 节点报 "not final"。交易本身有效，等几分钟到两小时重试即可——按可重试错误上报。
+ * 用判词子串匹配，不依赖各家 status 枚举。
+ */
+function notFinalError (text: string): ApiError | undefined {
+  const lower = text.toLowerCase()
+  if (!lower.includes('median-time-past') && !lower.includes('nlocktime is in the future')) return undefined
+  return new ApiError('ERR_TX_NOT_FINAL', t(BROADCAST_COPY.notFinal), 400)
 }
 
 interface PollResult {
@@ -287,13 +310,15 @@ async function pollArcStatus (base: string, txid: string): Promise<PollResult> {
 }
 
 /**
- * 广播已签名的公开原文。顺序：网络对应的 ARC 节点（提交 + 轮询复核）→
- * WhatsOnChain POST /tx/raw → chainTx 查证。
+ * 广播已签名的公开原文。顺序：网络对应的 ARC 节点（提交 + 轮询复核，只有拿到 EF 才走）
+ * → BananaBlocks `POST /tx/broadcast`（ARC 中继，与只读主源同族）→ WhatsOnChain
+ * `POST /tx/raw` 兜底 → chainTx 查证。
  *
  * ARC 只接受 BRC-30 扩展格式（EF），所以只有拿到 efHex 时才走 ARC 分支；
- * 没有 efHex（老文件 / 入金交易）时完全跳过 ARC，直接回落 WhatsOnChain。
+ * 没有 efHex（老文件 / 入金交易）时完全跳过 ARC，直接进 Banana / WhatsOnChain 回落。
  * 任何重试都发同一份字节，绝不从输入重建交易。本地 txid 始终由 rawTxHex 计算。
- * 202/200 只算「已提交」，ok=true 的最终 status 由链上决定。
+ * 202/200 只算「已提交」，ok=true 的最终 status 由链上决定。ARC / Banana 报
+ * MTP 未越过（"not final"）时抛可重试的 ERR_TX_NOT_FINAL，不当成交易无效。
  * 全链路都没拿到提交回执且链上查不到时抛 ApiError，由前端引导用户复制原文。
  */
 export async function broadcast (rawTxHex: string, efHex?: string): Promise<BroadcastResponse> {
@@ -312,10 +337,18 @@ export async function broadcast (rawTxHex: string, efHex?: string): Promise<Broa
           headers: { 'Content-Type': 'text/plain', accept: 'application/json' },
           body: efHex
         }, BROADCAST_TIMEOUT_MS)
-        const record = await jsonRecord(response)
+        const text = await response.text()
+        if (!response.ok) {
+          // 错误体里可能是 ARC 的判词：MTP 未越过（可重试）或显式 REJECTED。
+          const rejected = notFinalError(text)
+          if (rejected != null) throw rejected
+          const errorStatus = arcStatus(recordOf(text))
+          if (errorStatus != null && isTerminalArcStatus(errorStatus)) throw terminalArcError(errorStatus)
+          continue // 其它 4xx/5xx：换下一个节点
+        }
+        const record = recordOf(text)
         const status = arcStatus(record)
         if (status != null && isTerminalArcStatus(status)) throw terminalArcError(status)
-        if (!response.ok) continue // 4xx/5xx：换下一个节点
         const bodyTxid = firstString(record, ['txid'])
         if (bodyTxid != null) reportedTxid = bodyTxid
         submitted = true
@@ -341,7 +374,43 @@ export async function broadcast (rawTxHex: string, efHex?: string): Promise<Broa
     }
   }
 
-  // ARC 没有给出上链证据（或没有 EF 可发）：回落到原有 WhatsOnChain 路径。
+  // ARC 没有给出上链证据（或没有 EF 可发）：先试 BananaBlocks 的 ARC 中继
+  // （与只读主源同族，广播后第一次状态查询就能在 Banana 视角看到），
+  // 再回落 WhatsOnChain 兜底。
+  if (!seen) {
+    try {
+      const response = await fetchWithTimeout(`${bananaBlocksBase(DEFAULT_NETWORK)}/tx/broadcast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', accept: 'application/json' },
+        body: JSON.stringify({ rawtx: rawTxHex })
+      }, BROADCAST_TIMEOUT_MS)
+      const text = await response.text()
+      const record = recordOf(text)
+      const status = arcStatus(record)
+      if (status != null && isTerminalArcStatus(status)) throw terminalArcError(status)
+      if (response.status === 400) {
+        // 400 才是对交易的判定；MTP 未越过是可重试的另外一种。
+        const rejected = notFinalError(text)
+        if (rejected != null) throw rejected
+      }
+      // 502 / 503（Retry-After）= 中继服务侧问题，不是交易判定；accepted 缺失/false 同理，
+      // 一律继续走 WhatsOnChain。200 + QUEUED 也要看 accepted，不能当成已上链。
+      if (response.ok && record.accepted === true) {
+        submitted = true
+        const bodyTxid = firstString(record, ['txid'])
+        if (bodyTxid != null) reportedTxid = bodyTxid
+        if (status === 'SEEN_ON_NETWORK' || status === 'MINED') {
+          const mp = firstString(record, ['merklePath'])
+          if (mp != null) merklePath = mp
+          seen = true
+        }
+      }
+    } catch (err) {
+      if (isTerminalError(err)) throw err
+      // 网络错误 / 超时：继续走 WhatsOnChain，原文不变。
+    }
+  }
+
   if (!seen) {
     const url = `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[DEFAULT_NETWORK]}/tx/raw`
     try {
@@ -353,13 +422,23 @@ export async function broadcast (rawTxHex: string, efHex?: string): Promise<Broa
       const body = await response.text()
       if (!response.ok) {
         // WoC 的 400 常是「已知交易 / bad-txn-update」，不是广播失败——
-        // 交给最后的 chainTx 判定，不在这里报错。
+        // 交给最后的 chainTx 判定，不在这里报错。但 400 也可能带节点判词
+        // （如 "Missing inputs"），要说给用户听，别让他开 DevTools 才知道原因。
         if (response.status !== 400) {
           fallbackError = new ApiError(
             'ERR_BROADCAST_FAILED',
             t(l(`广播失败（${response.status}）`, `Broadcast failed (${response.status})`)),
             response.status
           )
+        } else {
+          const detail = body.trim().replace(/\s+/g, ' ').slice(0, 200)
+          if (detail !== '' && !/already|bad-txn-update|known/i.test(detail)) {
+            fallbackError = new ApiError(
+              'ERR_BROADCAST_FAILED',
+              t(l(`广播失败（400）：${detail}`, `Broadcast failed (400): ${detail}`)),
+              400
+            )
+          }
         }
       } else {
         submitted = true

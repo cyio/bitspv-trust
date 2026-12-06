@@ -537,8 +537,13 @@ function showBroadcast (
   setStatus(status, `${t(done)} ${result.txid ?? fallbackTxid}`, 'ok')
 }
 
-function broadcastFailed (status: HTMLElement): void {
-  setStatus(status, broadcastFailureText(), 'warn')
+/**
+ * 广播失败：把 ApiError 自带的判词（如 MTP 未越过、"Missing inputs"）原样给用户，
+ * 拿不到判词时才退回通用「请复制原文自行广播」。
+ */
+function broadcastFailed (status: HTMLElement, err?: unknown): void {
+  const detail = err instanceof Error ? err.message : ''
+  setStatus(status, detail !== '' ? detail : broadcastFailureText(), 'warn')
 }
 
 function footer (text: string): HTMLElement {
@@ -1563,8 +1568,8 @@ function openView (): HTMLElement {
                   const result = await broadcast(slot.timelockTx.rawTxHex, slot.timelockTx.efHex)
                   showBroadcast(result, slot.timelockTx.txid, heroStatus, doc.broadcast.done)
                   if (result?.ok === true) void refreshChain()
-                } catch {
-                  broadcastFailed(heroStatus)
+                } catch (err) {
+                  broadcastFailed(heroStatus, err)
                 }
               })()
             }
@@ -1722,8 +1727,8 @@ function openView (): HTMLElement {
                               const tx = await broadcast(result.rawHex, result.efHex)
                               showBroadcast(tx, result.txid ?? '', claimStatus, doc.claim.done)
                               if (tx?.ok === true) broadcastBtn.disabled = true
-                            } catch {
-                              broadcastFailed(claimStatus)
+                            } catch (err) {
+                              broadcastFailed(claimStatus, err)
                             }
                           })()
                         }
@@ -1906,8 +1911,8 @@ function openView (): HTMLElement {
                   button.disabled = true
                   after?.()
                 }
-              } catch {
-                broadcastFailed(statusNode)
+              } catch (err) {
+                broadcastFailed(statusNode, err)
               }
             })()
           }
@@ -1955,8 +1960,8 @@ function openView (): HTMLElement {
               const tx = await broadcast(result.lock.rawHex, result.lock.efHex)
               showBroadcast(tx, result.lock.txid ?? '', rescheduleStatus, doc.broadcast.done)
               if (tx?.ok === true) lockButton.disabled = true
-            } catch {
-              broadcastFailed(rescheduleStatus)
+            } catch (err) {
+              broadcastFailed(rescheduleStatus, err)
             }
           })()
         })

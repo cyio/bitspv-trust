@@ -15,7 +15,7 @@
 | 状态源 | 浏览器 + R2 草稿/凭证/Seal | **只有用户本地的两类文件** |
 | 登录 | 钱包签名 → Session Cookie + CSRF | **无登录、无账号、无 Session** |
 | 服务端 | Worker + R2 草稿/凭证/Seal + DO + Cron 代播 | **无服务端代码、无服务端状态、无代播** |
-| 链上读写 | 自家 Worker 代理公开接口 | **浏览器直连公开免费接口**（只读 BananaBlocks / WhatsOnChain；广播 ARC → WhatsOnChain 回落；费率首源 BananaBlocks policy） |
+| 链上读写 | 自家 Worker 代理公开接口 | **浏览器直连公开免费接口**（只读 BananaBlocks / WhatsOnChain；广播 ARC（EF）→ BananaBlocks /tx/broadcast（ARC 中继）→ WhatsOnChain 回落；费率首源 BananaBlocks policy） |
 | 广播责任 | 平台 Watchtower 到期代播 | **谁受益谁广播**：受益人在网页点按钮，或复制 `rawTxHex` 去任意渠道播 |
 | 创建流程 | 支付 → 等 6 确认（~1h）→ 回来生成凭证 | **支付返回原文 → 当场本地生成并下载全部文件（秒级）** |
 | 网络切换 | 客户端散落硬编码 `'testnet'` | 在线用部署配置 `DEFAULT_NETWORK`，离线按地址前缀自适应 |
@@ -55,8 +55,8 @@
       │  GET  /tx/:txid          → 确认数       │
       │  GET  /tx/:txid/hex      → 交易原文      │
       │  费率：Banana policy → 广播器 policy → 静态 │
-      │  广播：ARC（EF 优先） → WhatsOnChain 回落 │
-      │  POST /tx（ARC） / POST /tx/raw（WOC）   │
+      │  广播：ARC(EF) → Banana 中继 → WOC 兜底 │
+      │  POST /tx / POST /tx/broadcast /tx/raw  │
       └───────────────────────────────────────┘
                          ▲
                          │  受益人到期后在网页点「广播」或「复制原文」
@@ -125,6 +125,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 
 - 时间锁交易的 `nLockTime` 设为解锁时刻，每个输入的 `nSequence` 设为 `1`（`< 0xFFFFFFFF`，显式启用 `nLockTime`）。
 - 节点按 `IsFinalTx` 判定：未到 median-time-past 的交易是 non-final，**挖不出来**，公共广播器也不会长期缓存。到期后同一份已签名字节直接可上链。
+- **本机时钟只是近似**：页面的到期判定用 `Date.now() >= lockTime`，而共识最终性看 median-time-past——解锁时刻后 MTP 可能还要追几分钟到两小时。窗口内节点以 `nLockTime is in the future` / `median-time-past` 拒绝广播；界内把该拒绝映射成「稍后重试」的明确文案（`ERR_TX_NOT_FINAL`），不把它当成交易无效。
 - 撤回/改期用一笔 `nSequence = 0xFFFFFFFF` 的交易花掉原 UTXO，不需要任何平台共签密钥。
 - 收款地址仍是标准 P2PKH，任何钱包或交易所都能直接转入，链上不暴露额外脚本结构。
 
@@ -151,7 +152,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
    - 主轨道：BRC-100 `createAction` 向 `holdingAddress` 支付 `sats`，`normalizePayResult` 归一三形状（rawTx / AtomicBEEF / txid 回落）得到 `rawSourceHex`。
    - 备用轨道（折叠项）：先下载管理文件兜底 → 展示地址二维码 → 用户扫码转账后，贴入 `txid` 或由页面直连公开接口查原文得到 `rawSourceHex`。
    - `inspectTx(rawSourceHex)` 找到输出脚本 == `new P2PKH().lock(holdingAddress).toHex()` 的 vout，取其 sats 作为可锁金额。
-5. **兜底广播**：`broadcast()` 先把 `rawSourceHex` 交给 ARC（无 EF 则跳过），失败再直连 WhatsOnChain `POST /tx/raw`（防钱包自身没播出去）；失败不阻断，页面引导复制原文自行广播。
+5. **兜底广播**：`broadcast()` 先把 `rawSourceHex` 交给 ARC（无 EF 则跳过），失败再交 BananaBlocks `POST /tx/broadcast`（ARC 中继，与只读主源同族，广播后首查即可见），最后直连 WhatsOnChain `POST /tx/raw` 兜底（防钱包自身没播出去）；失败不阻断，页面引导复制原文自行广播。
 6. **本地签 `TX_lock`**：`buildTimelockTx({ holdingKey, sourceTxHex, sourceVout, satoshis, beneficiaryAddress, lockTime, sequence: 1, fee: feeSats })` → `rawTxHex`, `txid`。`feeSats` 省略时为 500；创建时校验 `satoshis - feeSats >= 546`（P2PKH 粉尘下限，见 §4.4）。
 7. **本地生成全部文件，逐个点击下载**：
    - N 份 capsule（`share-1..N`，各自 `encryptedShare: sealed[i]`）
@@ -220,16 +221,18 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 | 查原文 | `GET {base}/tx/{txid}/hex` · `accept: text/plain` | 纯 hex 文本（trim、偶数校验、转小写） | BananaBlocks → WhatsOnChain 回退 |
 | 广播（ARC） | `POST {arc}/tx` · `text/plain` 体为 `efHex` | `{ txid, txStatus, merklePath? }` | ARC 公开节点（主网 us-1 → eu-1；测试网 v2 us-1） |
 | 广播状态 | `GET {arc}/tx/{txid}` · `accept: application/json` | `{ txStatus, merklePath? }` | 同一个 ARC 节点 |
-| 广播（回落） | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }` | WhatsOnChain（失败则引导用户复制原文外部广播） |
+| 广播（中继） | `POST {base}/tx/broadcast` · `{"rawtx": rawTxHex}` | `{ txStatus, accepted, txid?, merklePath? }`；200 + `accepted:true` 才算提交，QUEUED 仍是 pending；502/503 是服务侧中继问题，不是交易判定 | BananaBlocks（ARC 中继） |
+| 广播（兜底） | `POST https://api.whatsonchain.com/v1/bsv/{main\|test}/tx/raw` · `{"txhex": rawTxHex}` | `{ txid, messages }`；400 的判词（如 "Missing inputs"）并入错误消息 | WhatsOnChain（失败则引导用户复制原文外部广播） |
 
 - primary(main) = `https://bananablocks.com/api/v1`，primary(test) = `https://test.bananablocks.com/api/v1`；BananaBlocks 走 Cloudflare、提供 WOC 兼容镜像、没有免费层紧限流。
 - fallback(main) = `https://api.whatsonchain.com/v1/bsv/main`，fallback(test) = `https://api.whatsonchain.com/v1/bsv/test`（免费层限流紧，实测会 429，故降为兜底）。
 - **404 不短路**：主源（BananaBlocks）404 只说明「这家视角暂时没有」，`chainTx` 会继续问下一家；两家都 404 才返回 `found:false`，一家 404 + 一家硬失败则抛 `ERR_CHAIN_UNAVAILABLE`（不断言未广播）。广播的 raw hex 落在 WhatsOnChain，索引器之间可见性有先后，读取必须允许跨家回退。
-- **广播与读取无法同源**：raw hex 走 WhatsOnChain `POST /tx/raw`，BRC-30 扩展格式（EF）走 ARC。BananaBlocks 没有公共广播 API（实测 `POST /api/v1/tx` → 404、`POST /api/v1/tx/raw` → 405 仅 GET、`POST /api/v1/broadcast` → 404），所以广播后的可见性只能靠读取侧回退兜住。
+- **广播顺序**：BRC-30 扩展格式（EF）走 ARC `POST /tx`；raw hex 先走 BananaBlocks `POST /tx/broadcast`（ARC 中继，服务端用自家索引补全 source 信息再交给 ARC），再回落 WhatsOnChain `POST /tx/raw`。Banana 与只读主源同族，广播后第一次状态查询就能在 Banana 视角看到，这是「广播与查询一致」的关键。注意探测 API 必须以官方文档为准（`POST /tx`、`/tx/raw`、`/broadcast` 都不是广播端点）。
+- **MTP 比本机时钟慢**：到期判定用本机时钟（`Date.now() >= lockTime`），但共识最终性看 median-time-past。解锁时刻后 MTP 可能还要追几分钟到两小时，窗口内节点以 `nLockTime is in the future` / `median-time-past` 拒绝广播。界内把该拒绝映射为明确的「稍后重试」文案（`ERR_TX_NOT_FINAL`），不当作交易无效；同一个窗口里 lock 未进任何真实节点内存池，claim 就会报 "Missing inputs"，所以领取表单等 lock 首个确认。
 - ARC base 由 `src/shared/config.ts` 的 `broadcasterBases(network)` 给出，是部署配置而非逻辑分支；没有 `efHex` 的老文件直接跳过 ARC。
-- 广播判定顺序：ARC 提交 + 最多 3 次状态轮询 → WhatsOnChain 回落 → `chainTx` 链上查证。**202/200 只算「已提交」**，`ok: true` 的 `status` 由链上查询决定（`seen` / `mined` / `pending`）。
+- 广播判定顺序：ARC 提交 + 最多 3 次状态轮询 → Banana 中继（`accepted`）→ WhatsOnChain 兜底 → `chainTx` 链上查证。**202/200 只算「已提交」**（含 Banana 200 + QUEUED），`ok: true` 的 `status` 由链上查询决定（`seen` / `mined` / `pending`）。
 - CORS 已实测：`access-control-allow-origin: *`，广播端点允许 POST + Content-Type。
-- 所有请求 `credentials:'omit'` + `AbortSignal.timeout` 超时；错误统一 `ApiError`（`ERR_CHAIN_UNAVAILABLE` / `ERR_TX_NOT_FOUND` / `ERR_BROADCAST_FAILED` / `ERR_TX_REJECTED`）。
+- 所有请求 `credentials:'omit'` + `AbortSignal.timeout` 超时；错误统一 `ApiError`（`ERR_CHAIN_UNAVAILABLE` / `ERR_TX_NOT_FOUND` / `ERR_BROADCAST_FAILED` / `ERR_TX_REJECTED` / `ERR_TX_NOT_FINAL`）。
 - **没有任何自有端点**：没有 `/api/*`，没有 Cookie、CSRF、Session、 trusting 参数，没有服务端落盘。
 
 ---
@@ -241,7 +244,7 @@ BSV 在 2020 年 Genesis 升级中把 `OP_CHECKLOCKTIMEVERIFY`（BIP65）与 `OP
 3. **不承诺代播/提醒**：产品文案不写「自动到账」「到期提醒」。跨十年唯一可靠的广播者是利益相关方本人 + 公开的链上接口。
 4. **失败诚实**：广播未成功时如实告知，立即给出「复制原文」出口和公开区块浏览器链接；不谎称已提交。`202` / `200` 只是「已提交」，只有 `chainTx` 查证通过才显示成功。
 5. **过早广播无需拦截**：节点对未到 MTP 的交易返回 `bad-txns-nonfinal` 自行拒绝；页面按钮按 `lockTime` 做禁用提示即可，不需要服务端 425 闸门。
-6. **广播路径是可选增强**：ARC 需要 BRC-30 扩展格式（`efHex`）。老文件没有该字段时直接走 WhatsOnChain，功能不降级；任何重试都发同一份字节，绝不从输入重建交易。
+6. **广播路径是可选增强**：ARC 需要 BRC-30 扩展格式（`efHex`）。老文件没有该字段时直接走 Banana 中继 → WhatsOnChain，功能不降级；任何重试都发同一份字节，绝不从输入重建交易。
 
 ---
 
