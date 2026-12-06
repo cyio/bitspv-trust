@@ -160,65 +160,9 @@ describe('broadcast 广播链', () => {
     expect(error?.message).toContain('MTP')
   })
 
-  it('Banana /tx/broadcast accepted + QUEUED => submitted，随后照常打 WoC 兜底', async () => {
-    const calls: Call[] = []
-    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
-      const url = String(input)
-      const method = init?.method ?? 'GET'
-      calls.push({ url, method, ...(typeof init?.body === 'string' ? { body: init.body } : {}) })
-      if (url.endsWith('/tx/broadcast')) {
-        return json({ txStatus: 'QUEUED', accepted: true, txid: LOCAL_TXID })
-      }
-      if (url.endsWith('/tx/raw')) return json({ txid: LOCAL_TXID })
-      return json({}, 404) // chainTx 两家都说没有 → pending
-    })
-
-    const result = await broadcast(RAW_HEX)
-
-    expect(result.ok).toBe(true)
-    expect(result.status).toBe('pending')
-    const banana = calls.find(c => c.url.endsWith('/tx/broadcast'))
-    expect(banana?.url).toBe(`https://bananablocks.com/api/v1/tx/broadcast`)
-    expect(banana?.body).toBe(JSON.stringify({ rawtx: RAW_HEX }))
-    expect(calls.some(c => c.url.endsWith('/tx/raw'))).toBe(true) // QUEUED 不算上链，WoC 兜底照打
-  })
-
-  it('Banana /tx/broadcast 200 SEEN_ON_NETWORK => seen，不再打 WoC', async () => {
-    const calls: Call[] = []
-    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
-      const url = String(input)
-      calls.push({ url, method: init?.method ?? 'GET' })
-      if (url.endsWith('/tx/broadcast')) return json({ txStatus: 'SEEN_ON_NETWORK', accepted: true })
-      if (url.includes('/tx/')) return json({ confirmations: 0 })
-      throw new Error(`unexpected fetch: ${url}`)
-    })
-
-    const result = await broadcast(RAW_HEX)
-
-    expect(result).toEqual({ ok: true, txid: LOCAL_TXID, status: 'seen' })
-    expect(calls.some(c => c.url.endsWith('/tx/raw'))).toBe(false)
-  })
-
-  it('Banana /tx/broadcast 502（服务侧中继问题）=> 继续打 WoC', async () => {
-    const calls: string[] = []
-    vi.stubGlobal('fetch', async (input: string) => {
-      const url = String(input)
-      calls.push(url)
-      if (url.endsWith('/tx/broadcast')) return new Response('relay unavailable', { status: 502 })
-      if (url.endsWith('/tx/raw')) return json({ txid: LOCAL_TXID })
-      return json({}, 404)
-    })
-
-    const result = await broadcast(RAW_HEX)
-
-    expect(result.ok).toBe(true)
-    expect(calls).toContain(`https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[DEFAULT_NETWORK]}/tx/raw`)
-  })
-
   it('WoC 400 带节点判词 => 消息带出 "Missing inputs"，不静默吞掉', async () => {
     vi.stubGlobal('fetch', async (input: string) => {
       const url = String(input)
-      if (url.endsWith('/tx/broadcast')) return new Response('relay down', { status: 503 })
       if (url.endsWith('/tx/raw')) return new Response('Missing inputs', { status: 400 })
       return json({}, 404) // 链上也没有 → 把 400 判词报出来
     })

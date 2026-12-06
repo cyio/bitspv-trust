@@ -2,9 +2,10 @@
  * 直连公开区块链接口（本实例没有自己的 Worker）。
  *
  * 链上只读走公开 provider 回退（BananaBlocks → WhatsOnChain）。
- * 广播先试网络对应的公开 ARC 节点（POST /tx + 轮询 GET /tx/{txid}），失败再经
- * BananaBlocks ARC 中继（POST /tx/broadcast），最后回落 WhatsOnChain POST /tx/raw；
- * 最终以 chainTx 查询为唯一真相，202/200 只算「已提交」。
+ * 广播先试网络对应的公开 ARC 节点（POST /tx + 轮询 GET /tx/{txid}），失败再回落
+ * WhatsOnChain POST /tx/raw；最终以 chainTx 查询为唯一真相，202/200 只算「已提交」。
+ * Banana 的广播路由（含 WoC 兼容的 /tx/raw）拒绝带外站 Origin 的请求（403 防滥用），
+ * 纯浏览器应用每次 fetch 都带 Origin，故该跳在 app 侧不可用（见 DESIGN §5）。
  * 全部请求 credentials: 'omit'、带超时，错误统一成 ApiError。网络由部署配置
  * src/shared/config.ts 的 DEFAULT_NETWORK 决定。
  *
@@ -45,6 +46,11 @@ const FEE_RATE_TTL_MS = 60_000
 /** 按网络缓存成功费率；失败（含回退值）不入缓存，下次重试。 */
 const feeRateCache = new Map<BsvNetwork, { rateSatPerKb: number, at: number }>()
 
+/** MTP 成功结果的缓存时长：共识时钟只随新块变化，2 分钟足够且节省请求。 */
+const CHAIN_MTP_TTL_MS = 120_000
+/** 按网络缓存成功 MTP；失败返回 null 且不入缓存，下次重试。 */
+const chainMtpCache = new Map<BsvNetwork, { mtp: number, at: number }>()
+
 /** BananaBlocks base — 只读 provider 首源，也是费率 policy 的首候选（ARC 兼容镜像）。 */
 export function bananaBlocksBase (network: BsvNetwork): string {
   return network === 'mainnet'
@@ -62,6 +68,114 @@ function baseUrls (network: BsvNetwork): string[] {
     bananaBlocksBase(network),
     `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[network]}`
   ]
+}
+
+/** `/blocks` 响应可能是裸数组，也可能是 `{ blocks: [...] }` 之类的包裹；防御式取数组。 */
+function blockListOf (parsed: unknown): unknown[] {
+  if (Array.isArray(parsed)) return parsed
+  if (typeof parsed === 'object' && parsed !== null) {
+    for (const key of ['blocks', 'data', 'result', 'items']) {
+      const value = (parsed as Record<string, unknown>)[key]
+      if (Array.isArray(value)) return value
+    }
+  }
+  return []
+}
+
+/** 块条目里的秒级时间戳：`time` / `timestamp`，数字或纯数字字符串都接受。 */
+function blockTimeOf (item: unknown): number | undefined {
+  if (typeof item !== 'object' || item === null) return undefined
+  for (const key of ['time', 'timestamp']) {
+    const value = (item as Record<string, unknown>)[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+    if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value)
+  }
+  return undefined
+}
+
+/** block header 的 median-time-past：`mediantime`（WOC）等字段名。 */
+function medianTimeOf (item: unknown): number | undefined {
+  if (typeof item !== 'object' || item === null) return undefined
+  for (const key of ['mediantime', 'medianTime', 'median_time']) {
+    const value = (item as Record<string, unknown>)[key]
+    if (typeof value === 'number' && Number.isFinite(value)) return value
+    if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value)
+  }
+  return undefined
+}
+
+/**
+ * 共识时钟（MTP = median-time-past）：最近 11 个区块时间戳的中位数。
+ *
+ * MTP 是 nLockTime 共识最终性的判据——节点按它判定一笔时间锁交易是否 final。
+ * 主源读 BananaBlocks `GET /blocks?limit=11`（11 个块条目，新→旧，取 `time`，
+ * 排序后取中位数 index 5）；兜底读 WhatsOnChain `GET /block/headers?limit=1`
+ * 的 tip 条目自带的 `mediantime`。2026-12-06 双源实测同秒一致（1796518822）。
+ * 成功结果按网络缓存 CHAIN_MTP_TTL_MS（MTP 只随新块变化），失败不缓存；
+ * **任何失败返回 null，绝不 throw**——调用方拿不到时回退本机时钟。
+ */
+export async function chainMTP (network: BsvNetwork): Promise<number | null> {
+  const cached = chainMtpCache.get(network)
+  if (cached != null && Date.now() - cached.at < CHAIN_MTP_TTL_MS) return cached.mtp
+
+  // 主源：Banana 的 11 块列表 → 取排序后的中位数。
+  try {
+    const response = await fetchWithTimeout(`${bananaBlocksBase(network)}/blocks?limit=11`, {
+      headers: { accept: 'application/json' }
+    })
+    if (response.ok) {
+      const list = blockListOf(await response.json() as unknown)
+      const times = list
+        .map(blockTimeOf)
+        .filter((time): time is number => time != null)
+      if (times.length >= 11) {
+        // 列表新→旧：取最近 11 个，排序后 index 5 即中位数。
+        const median = times.slice(0, 11).sort((a, b) => a - b)[5]!
+        chainMtpCache.set(network, { mtp: median, at: Date.now() })
+        return median
+      }
+    }
+  } catch { /* 主源失败，试兜底 */ }
+
+  // 兜底：WOC block headers 的 tip 自带 mediantime。
+  try {
+    const response = await fetchWithTimeout(
+      `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[network]}/block/headers?limit=1`,
+      { headers: { accept: 'application/json' } }
+    )
+    if (response.ok) {
+      const parsed = await response.json() as unknown
+      const tip = Array.isArray(parsed) ? parsed[0] : parsed
+      const mtp = medianTimeOf(tip)
+      if (mtp != null) {
+        chainMtpCache.set(network, { mtp, at: Date.now() })
+        return mtp
+      }
+    }
+  } catch { /* 兜底失败 */ }
+
+  return null
+}
+
+export interface BroadcastGuardResult {
+  /** true = MTP 还没越过 nLockTime，不应发广播请求。 */
+  blocked: boolean
+  /** blocked 时给用户看的既有 notFinal 文案。 */
+  message?: string
+}
+
+/**
+ * 广播前预检：先读共识时钟（MTP），未越过 nLockTime 时不发广播请求，直接返回
+ * 既有 notFinal 文案。MTP 拿不到时不预检（blocked=false），调用方照常提交，
+ * 由节点拒绝文案兜底。
+ */
+export async function guardBroadcastByMtp (
+  lockTime: number,
+  network: BsvNetwork = DEFAULT_NETWORK
+): Promise<BroadcastGuardResult> {
+  const mtp = await chainMTP(network)
+  if (mtp != null && mtp <= lockTime) return { blocked: true, message: t(BROADCAST_COPY.notFinal) }
+  return { blocked: false }
 }
 
 async function fetchWithTimeout (url: string, init: RequestInit, timeoutMs: number = TIMEOUT_MS): Promise<Response> {
@@ -311,14 +425,13 @@ async function pollArcStatus (base: string, txid: string): Promise<PollResult> {
 
 /**
  * 广播已签名的公开原文。顺序：网络对应的 ARC 节点（提交 + 轮询复核，只有拿到 EF 才走）
- * → BananaBlocks `POST /tx/broadcast`（ARC 中继，与只读主源同族）→ WhatsOnChain
- * `POST /tx/raw` 兜底 → chainTx 查证。
+ * → WhatsOnChain `POST /tx/raw` 兜底 → chainTx 查证。
  *
  * ARC 只接受 BRC-30 扩展格式（EF），所以只有拿到 efHex 时才走 ARC 分支；
- * 没有 efHex（老文件 / 入金交易）时完全跳过 ARC，直接进 Banana / WhatsOnChain 回落。
+ * 没有 efHex（老文件 / 入金交易）时完全跳过 ARC，直接进 WhatsOnChain 回落。
  * 任何重试都发同一份字节，绝不从输入重建交易。本地 txid 始终由 rawTxHex 计算。
- * 202/200 只算「已提交」，ok=true 的最终 status 由链上决定。ARC / Banana 报
- * MTP 未越过（"not final"）时抛可重试的 ERR_TX_NOT_FINAL，不当成交易无效。
+ * 202/200 只算「已提交」，ok=true 的最终 status 由链上决定。ARC 报 MTP 未越过
+ * （"not final"）时抛可重试的 ERR_TX_NOT_FINAL，不当成交易无效。
  * 全链路都没拿到提交回执且链上查不到时抛 ApiError，由前端引导用户复制原文。
  */
 export async function broadcast (rawTxHex: string, efHex?: string): Promise<BroadcastResponse> {
@@ -374,43 +487,7 @@ export async function broadcast (rawTxHex: string, efHex?: string): Promise<Broa
     }
   }
 
-  // ARC 没有给出上链证据（或没有 EF 可发）：先试 BananaBlocks 的 ARC 中继
-  // （与只读主源同族，广播后第一次状态查询就能在 Banana 视角看到），
-  // 再回落 WhatsOnChain 兜底。
-  if (!seen) {
-    try {
-      const response = await fetchWithTimeout(`${bananaBlocksBase(DEFAULT_NETWORK)}/tx/broadcast`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', accept: 'application/json' },
-        body: JSON.stringify({ rawtx: rawTxHex })
-      }, BROADCAST_TIMEOUT_MS)
-      const text = await response.text()
-      const record = recordOf(text)
-      const status = arcStatus(record)
-      if (status != null && isTerminalArcStatus(status)) throw terminalArcError(status)
-      if (response.status === 400) {
-        // 400 才是对交易的判定；MTP 未越过是可重试的另外一种。
-        const rejected = notFinalError(text)
-        if (rejected != null) throw rejected
-      }
-      // 502 / 503（Retry-After）= 中继服务侧问题，不是交易判定；accepted 缺失/false 同理，
-      // 一律继续走 WhatsOnChain。200 + QUEUED 也要看 accepted，不能当成已上链。
-      if (response.ok && record.accepted === true) {
-        submitted = true
-        const bodyTxid = firstString(record, ['txid'])
-        if (bodyTxid != null) reportedTxid = bodyTxid
-        if (status === 'SEEN_ON_NETWORK' || status === 'MINED') {
-          const mp = firstString(record, ['merklePath'])
-          if (mp != null) merklePath = mp
-          seen = true
-        }
-      }
-    } catch (err) {
-      if (isTerminalError(err)) throw err
-      // 网络错误 / 超时：继续走 WhatsOnChain，原文不变。
-    }
-  }
-
+  // ARC 没有给出上链证据（或没有 EF 可发）：回落到 WhatsOnChain 兜底。
   if (!seen) {
     const url = `https://api.whatsonchain.com/v1/bsv/${WOC_SEGMENT[DEFAULT_NETWORK]}/tx/raw`
     try {
