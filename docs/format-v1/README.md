@@ -277,10 +277,19 @@ bun scripts/gen-format-fixtures.ts
 file using the repository's own `withCapsuleDigest` / `buildManagerFile` /
 `sealShare` / `splitBeneficiaryKey` / `buildTimelockTx`, writes them, reads them back
 from disk, then asserts that `parseCapsule` + `verifyCapsule` pass for the valid capsule,
-`parseManagerFile` passes and the VMK unseals for the manager file, and
+`parseManagerFile` passes, the VMK unseals **and** `verifyManagerPassphrase` accepts the
+file (the holding address re-derived from the unsealed VMK equals `slots[0].holdingAddress`),
+the sealed shares unseal into the recorded `beneficiaryAddress` / `beneficiaryPubKey`, and
 `verifyCapsule` rejects the tampered capsule with **exactly one** "文件已损坏" digest
-error (proving the short-circuit). All keys are freshly generated, testnet-shaped and
-harmless; the passphrases printed in the script are public fixture values.
+error (proving the short-circuit). `test/format-fixtures.test.ts` re-runs the same
+workbench flow (`openFile` → `verifyManagerPassphrase` → `buildClaim`) against the
+committed bytes, so a stale fixture fails CI rather than the UI. All keys are freshly
+generated, testnet-shaped and harmless; the passphrases printed in the script are public
+fixture values.
+
+Fixture passphrases are public and testnet-only: manager file
+`fixture-manager-passphrase`, beneficiary credentials
+`fixture-beneficiary-passphrase` (2-of-3, any two shares combine).
 
 Recommended validation sequence for a third-party tool:
 

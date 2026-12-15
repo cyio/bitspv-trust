@@ -13,18 +13,18 @@
     {
       "slotId": "slot-fixture-v1",
       "label": "Fixture slot",
-      "holdingAddress": "mvoubJUNM2uQLS7Vh39aQx6GwLyRrFbX9A",
-      "beneficiaryAddress": "mtXFkWgeE7Rn9KCYjn3PjajyP4rFDS5U6R",
+      "holdingAddress": "mwGEb86dVhde9MLrfASAsgppJdZ5wRKexn",
+      "beneficiaryAddress": "mrgVL5ayBWApRb4fgqN7t5DHREHz3hzFHc",
       "satoshis": 100000,
       "lockTime": 1900000000,
       "sequence": 1,
       "timelockTx": {
-        "sourceTxid": "7b7ede0de355cee0bcf0d0f94d95b2881e1b944be134eba4d93a90c2a89473db",
+        "sourceTxid": "270aef7dd952888929fecb0efef0558c38374ce072fe9e2a39907d1f520dd0b5",
         "sourceVout": 0,
-        "rawTxHex": "0100000001db7394a8c2903ad9a4eb34e14b941b1e88b2954df9d0f0bce0ce55e30dde7e7b000000006b483045022100ba9daee756b02c4da61d37cd9b1b5c467e87dfd86235b60045bf24fc67a885ab02206509bc14e7a22aff1681e84a5f89f0dd6372579a218c1e5d3c0ae5564c8efd1a4121032a4ea38d7fce8ebf232f1cd13c2d07966014c62e5ee8b024107e71ebdec95fb10100000001ac840100000000001976a9148ea834f5d95f2dda20e920870ef8c47f5e7fe7d088ac00b33f71",
-        "txid": "a82d05349f4de7b84b091460e3be27329f1a7d7df8e95cb77f2dfa34279f0003"
+        "rawTxHex": "0100000001b5d00d521f7d90392a9efe72e04c37388c55f0fe0ecbfe29898852d97def0a27000000006a4730440220499f6427057b63145c6352849319cd11a691869842445073ca9e2225893f3c53022011fea9df3e3c21355b2e79185db2fe2700412bff8bef9ecf6208474b260032f341210290b5b12609c107e111d5d74c99d1a0dba130d8faf5225a863e1718ab0079b7260100000001ac840100000000001976a9147a7708afba7af8cf7cf367509ed9551df8440f3888ac00b33f71",
+        "txid": "fb2ce73282fb91493729d6f48d632793c0cddf8b1db38d49e032821a08191530"
       },
-      "beneficiaryPubKey": "025f3fd72253dcb33f92a1fe0906c3579e8ea7c42c64984c0cfa411d6a2bb46af7",
+      "beneficiaryPubKey": "03ce3679e42693c0220ac87ed14360a578c0114a2ad747e516b36fe05720bd807d",
       "sharePubKeys": []
     }
   ],
@@ -32,11 +32,11 @@
     "encryptedShare": {
       "kdf": "pbkdf2-sha256",
       "iterations": 600000,
-      "salt": "A4Gv9WIBFX66Q0gEt11igA==",
-      "iv": "MotQt+x9KU2TY668",
-      "ciphertext": "R8U3tIH/ZHOue9rKt5qG4nH7H43/VwvvAHokFpbjU5iMYZnn9S3I/m4bDbXuWZM9mTO6GlTR700NtJzoCWVDQNL9ME2t7HYUqxqZ5Hj33N5onvBr7yTV//zr6Dn7D2/PrV0/PMjuj1NBGtJIF1tLacIjsFM="
+      "salt": "pIMHV2nTWlewuBZ7eYF6EQ==",
+      "iv": "Fmaez0VEXTveQuSM",
+      "ciphertext": "FEunM+HWKhtsuEjAM3f/QRN3Saglnpd6X22B7idN5kZC6hYrJWn1WuLWEs3ETpjVrYLTDkB3AmfDylfriebzFByexCJkMBEWmi42LLOIKildCvzPoIm8RPwbNyQA0hGlG2RKGZDOv9hBjOZIjarnit4L54A="
     }
   },
   "message": "Harmless public fixture — no real funds.",
-  "digest": "sha256:91d66817404821a8c194e4112a406210495f12aaba2475e257c51ed61e3ff6a7"
+  "digest": "sha256:7bd4f09e29bff3651d613e6cf62a2115f354076814015e7479a01bc66d9ef039"
 }

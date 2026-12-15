@@ -29,7 +29,7 @@ import {
   withCapsuleDigest
 } from '../src/core/capsule.ts'
 import { digestErrorOf } from '../src/core/digest.ts'
-import { sealShare, splitBeneficiaryKey } from '../src/core/keys.ts'
+import { deriveHoldingKey, sealShare, splitBeneficiaryKey, unsealShare, combineShares } from '../src/core/keys.ts'
 import {
   buildManagerFile,
   MANAGER_FORMAT,
@@ -39,6 +39,7 @@ import {
 } from '../src/core/manager.ts'
 import { schemeOf, type Capsule, type EncryptedShare, type Slot } from '../src/core/types.ts'
 import { buildTimelockTx } from '../src/core/transactions.ts'
+import { verifyManagerPassphrase } from '../src/shared/manage.ts'
 
 /* ------------------------------------------------------------------ setup -- */
 
@@ -68,7 +69,13 @@ function toHex (bytes: Uint8Array): string {
 
 async function generate (): Promise<void> {
   // A fresh, harmless testnet-shaped arrangement. No server, no network calls.
-  const holdingKey = PrivateKey.fromRandom()
+  //
+  // The VMK is the root of two things: the manager seal, and (via deriveHoldingKey)
+  // the holding key. A real create flow derives the holding address from the VMK, and
+  // the workbench re-derives it on unlock — so the fixture must be built the same way,
+  // otherwise `verifyManagerPassphrase` rejects the shipped file (issue #5).
+  const vmk = crypto.getRandomValues(new Uint8Array(32))
+  const holdingKey = await deriveHoldingKey(vmk, SLOT_ID)
   const beneficiary = PrivateKey.fromRandom()
   const holdingAddress = holdingKey.toAddress('testnet')
   const beneficiaryAddress = beneficiary.toAddress('testnet')
@@ -109,8 +116,10 @@ async function generate (): Promise<void> {
     sharePubKeys: []
   }
 
-  // 2-of-3 SDK Shamir shares, each sealed with the beneficiary passphrase.
-  const { shares } = splitBeneficiaryKey('2-of-3')
+  // 2-of-3 SDK Shamir shares of the SAME beneficiary key whose address the slot
+  // pays to — otherwise the sealed shares would unseal into an unrelated key and
+  // the claim flow would derive an address the timelock tx never paid.
+  const { shares } = splitBeneficiaryKey('2-of-3', beneficiary)
   const sealedShares: EncryptedShare[] = await Promise.all(
     shares.map(share => sealShare(share, BENEFICIARY_PASSPHRASE))
   )
@@ -126,7 +135,6 @@ async function generate (): Promise<void> {
     message: 'Harmless public fixture — no real funds.'
   })
 
-  const vmk = crypto.getRandomValues(new Uint8Array(32))
   const manager = await buildManagerFile({
     vmk,
     managerPassphrase: MANAGER_PASSPHRASE,
@@ -182,6 +190,27 @@ async function generate (): Promise<void> {
   const unsealedVmk = await unsealManagerVmk(onDiskManager, MANAGER_PASSPHRASE)
   assert(unsealedVmk !== null && toHex(unsealedVmk) === toHex(vmk),
     'valid-manager.json VMK must unseal round-trip')
+  // The workbench unlocks by re-deriving the holding address from the VMK and
+  // comparing it with the file (src/shared/manage.ts). Assert the real entry point,
+  // not just the seal round-trip: this is what issue #5 was missing.
+  assert(await verifyManagerPassphrase(onDiskManager, MANAGER_PASSPHRASE, 'testnet'),
+    'valid-manager.json must pass verifyManagerPassphrase (derived holding address must match)')
+  assert(!await verifyManagerPassphrase(onDiskManager, `${MANAGER_PASSPHRASE}-wrong`, 'testnet'),
+    'valid-manager.json must reject a wrong manager passphrase')
+  assert(onDiskManager.slots[0]?.holdingAddress === holdingAddress,
+    'valid-manager.json holdingAddress must equal the VMK-derived address')
+
+  // Same story on the beneficiary side: the sealed shares must unseal into the key
+  // the timelock tx pays, or claiming from the fixture would produce an unspendable tx.
+  const unsealedShare = await unsealShare(onDiskManager.encryptedShares[0]!, BENEFICIARY_PASSPHRASE)
+  const otherShares = await Promise.all(
+    onDiskManager.encryptedShares.slice(1).map(share => unsealShare(share, BENEFICIARY_PASSPHRASE))
+  )
+  const combined = combineShares('2-of-3', [unsealedShare, ...otherShares])
+  assert(combined.toAddress('testnet') === beneficiaryAddress,
+    'valid-manager.json sealed shares must unseal into the beneficiary address')
+  assert(combined.toPublicKey().toString() === beneficiaryPubKey,
+    'valid-manager.json sealed shares must unseal into the recorded beneficiary pubkey')
 
   const onDiskTampered = parseCapsule(readFileSync(tamperedPath, 'utf8'))
   const tamperedCheck = await verifyCapsule(onDiskTampered)
@@ -197,7 +226,8 @@ async function generate (): Promise<void> {
 
   console.log('fixtures written to', FIXTURE_DIR)
   console.log('  valid-capsule.json   verifyCapsule: OK (0 errors)')
-  console.log('  valid-manager.json   parseManagerFile: OK; VMK unseal: OK')
+  console.log('  valid-manager.json   parseManagerFile: OK; VMK unseal + holding address: OK')
+  console.log('  valid-manager.json   sealed shares unseal into the beneficiary address: OK')
   console.log('  tampered-capsule.json verifyCapsule: REJECTED (digest, short-circuited)')
 }
 
