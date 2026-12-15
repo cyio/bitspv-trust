@@ -232,7 +232,7 @@ function header (): HTMLElement {
 
 function footer (): HTMLElement {
   return h('footer', { class: 'footnote' },
-    `单文件离线恢复器 · 构建 ${__BUILD_ID__}`,
+    `${t(l('单文件离线恢复器 · 构建', 'Single-file offline restorer · build'))} ${__BUILD_ID__}`,
     h('nav', { class: 'nav' },
       h('a', { href: '/', text: t(l('返回总览', 'Back to overview')) }),
       h('span', { class: 'meta', text: t(l('本页无后端、无账号、无外部脚本', 'No backend, no account, no external scripts')) })))
